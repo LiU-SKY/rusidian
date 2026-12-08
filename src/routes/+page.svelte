@@ -2250,6 +2250,15 @@
   .bar-btn.on {
     color: var(--accent);
   }
+  /* A touch leaves :hover stuck on the last tapped button; show the press only. */
+  @media (hover: none) {
+    .bar-btn:hover {
+      background: none;
+    }
+    .bar-btn:active {
+      background: var(--hover);
+    }
+  }
   .bar-title {
     flex: 1;
     min-width: 0;
