@@ -123,16 +123,18 @@
     const byIndex = new Map(overview.status.map((s) => [s.index, s]));
     return overview.list.map((item, index) => ({ index, item, status: byIndex.get(index) }));
   });
-  const total = $derived(rows.reduce((n, r) => n + r.item.amount, 0));
-  const paidSum = $derived(rows.reduce((n, r) => n + (r.status?.paid?.amount ?? 0), 0));
-  const unpaid = $derived(rows.filter((r) => !r.status?.paid));
+  /** The tiles count money going out; fixed incomes are listed but not added in. */
+  const outRows = $derived(rows.filter((r) => !r.item.income));
+  const total = $derived(outRows.reduce((n, r) => n + r.item.amount, 0));
+  const paidSum = $derived(outRows.reduce((n, r) => n + (r.status?.paid?.amount ?? 0), 0));
+  const unpaid = $derived(outRows.filter((r) => !r.status?.paid));
   const leftSum = $derived(unpaid.reduce((n, r) => n + r.item.amount, 0));
 
   function rowState(r: Row): { label: string; tone: "paid" | "soon" | "late" | "plan" } {
     const s = r.status;
     if (s?.paid) {
       const d = parseYmd(s.paid.date);
-      return { label: `${d.getMonth() + 1}/${d.getDate()} 냄`, tone: "paid" };
+      return { label: `${d.getMonth() + 1}/${d.getDate()} ${r.item.income ? "받음" : "냄"}`, tone: "paid" };
     }
     if (!s || month > thisMonth) return { label: "예정", tone: "plan" };
     if (month < thisMonth || s.due < today) return { label: "기록 없음", tone: "late" };
@@ -145,7 +147,7 @@
 
 <div class="fixed view-in">
   <p class="intro">
-    매달 나가는 돈을 등록해 두면, 그 달 기록에서 <strong>키워드가 들어간 결제</strong>를 찾아 냈는지 보여줍니다.
+    매달 나가는 돈(과 월급처럼 들어오는 돈)을 등록해 두면, 그 달 기록에서 <strong>키워드가 들어간 기록</strong>을 찾아 냈는지·받았는지 보여줍니다.
     목록은 vault의 <code>.obsidian/rusidian.json</code>에 저장됩니다.
   </p>
 
@@ -161,12 +163,12 @@
     <div class="tile">
       <span class="label">매달 고정지출</span>
       <span class="value">{won(total)}</span>
-      <span class="sub">{rows.length}건</span>
+      <span class="sub">{outRows.length}건</span>
     </div>
     <div class="tile">
       <span class="label">이번 달 낸 돈</span>
       <span class="value">{won(paidSum)}</span>
-      <span class="sub">{rows.length - unpaid.length}건</span>
+      <span class="sub">{outRows.length - unpaid.length}건</span>
     </div>
     <div class="tile">
       <span class="label">남은 돈</span>
@@ -203,7 +205,7 @@
           <button class="row" onclick={() => (editing = { index: r.index, value: { ...r.item } })}>
             <span class="day"><strong>{r.item.day}</strong>일</span>
             <span class="main">
-              <span class="name">{r.item.name}</span>
+              <span class="name">{r.item.name}{#if r.item.income} <span class="income-tag">수입</span>{/if}</span>
               <span class="sub">
                 {#if r.item.category}<span>#{r.item.category}</span>{/if}
                 {#if r.item.account}<span>{r.item.account}</span>{/if}
@@ -211,7 +213,7 @@
               </span>
             </span>
             <span class="right">
-              <span class="amount">{won(r.status?.paid?.amount ?? r.item.amount)}</span>
+              <span class="amount" class:income={r.item.income}>{r.item.income ? "+" : ""}{won(r.status?.paid?.amount ?? r.item.amount)}</span>
               <span class={["state", st.tone]}>
                 {#if st.tone === "paid"}<Icon name="check" size={12} />{/if}{st.label}
               </span>
@@ -266,6 +268,17 @@
 {/if}
 
 <style>
+  .income-tag {
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    color: var(--accent);
+    vertical-align: 1px;
+  }
+  .amount.income {
+    color: var(--accent);
+  }
   .fixed {
     display: flex;
     flex-direction: column;

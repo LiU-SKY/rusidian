@@ -13,6 +13,7 @@
   import FinanceEditor from "./FinanceEditor.svelte";
   import FixedView from "./FixedView.svelte";
   import AssetsView from "./AssetsView.svelte";
+  import ForecastView from "./ForecastView.svelte";
   import TxDetail from "./TxDetail.svelte";
   import { childrenByParent, groupRecords, parentOf, recordKey, splitMemo, type TxGroup } from "./txGroups";
   import Icon from "./Icon.svelte";
@@ -40,7 +41,7 @@
   let showBudgets = $state(false);
   let seq = 0;
   /** Which page of the finance view: the book or the fixed-expense list. */
-  let tab = $state<"book" | "fixed" | "assets">("book");
+  let tab = $state<"book" | "fixed" | "forecast" | "assets">("book");
   /** Categories that are savings, not spending (from `.obsidian/rusidian.json`). */
   let savings = $state<string[]>(["저축", "투자"]);
   /** Payments show with their settlements folded in (false: every record on its own row). */
@@ -370,8 +371,8 @@
     }
   }
 
-  const TABS = ["book", "fixed", "assets"] as const;
-  /** Tab (Shift+Tab backwards) cycles 가계부 → 고정지출 → 자산, except while typing in a field or in a dialog. */
+  const TABS = ["book", "fixed", "forecast", "assets"] as const;
+  /** Tab (Shift+Tab backwards) cycles 가계부 → 고정지출 → 예정 → 자산, except while typing in a field or in a dialog. */
   function cycleTabs(e: KeyboardEvent) {
     if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
     const t = e.target as HTMLElement | null;
@@ -402,6 +403,7 @@
     <div class="seg tabs" role="tablist" aria-label="재무 메뉴" use:slider={{ selector: ".on" }}>
       <button role="tab" aria-selected={tab === "book"} class:on={tab === "book"} onclick={() => (tab = "book")}>가계부</button>
       <button role="tab" aria-selected={tab === "fixed"} class:on={tab === "fixed"} onclick={() => (tab = "fixed")}>고정지출</button>
+      <button role="tab" aria-selected={tab === "forecast"} class:on={tab === "forecast"} onclick={() => (tab = "forecast")}>예정</button>
       <button role="tab" aria-selected={tab === "assets"} class:on={tab === "assets"} onclick={() => (tab = "assets")}>자산</button>
     </div>
     <div class="nav">
@@ -417,6 +419,8 @@
   <div class="scroll">
     {#if tab === "fixed"}
       <FixedView {month} {version} categories={data?.categories ?? []} {onopen} />
+    {:else if tab === "forecast"}
+      <ForecastView {version} />
     {:else if tab === "assets"}
       <AssetsView {version} {onopen} {beforewrite} {savings} onsavings={(list) => (savings = list)} />
     {:else}

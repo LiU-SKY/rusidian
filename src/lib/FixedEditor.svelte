@@ -22,6 +22,7 @@
   let keyword = $state(start.keyword);
   let category = $state(start.category ?? "");
   let account = $state(start.account ?? "");
+  let income = $state(!!start.income);
   let error = $state<string | null>(null);
   let first: HTMLInputElement | undefined = $state();
 
@@ -46,6 +47,7 @@
       keyword: keyword.trim() || name.trim(),
       category: category.trim().replace(/^#/, "") || null,
       account: account.trim() || null,
+      ...(income ? { income: true } : {}),
     });
   }
 
@@ -62,11 +64,15 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="fixed-edit-title" tabindex="-1" {onkeydown}>
     <form onsubmit={submit}>
       <header>
-        <h2 id="fixed-edit-title">{isNew ? "고정지출 추가" : "고정지출 편집"}</h2>
+        <h2 id="fixed-edit-title">{isNew ? (income ? "고정수입 추가" : "고정지출 추가") : income ? "고정수입 편집" : "고정지출 편집"}</h2>
         <button type="button" class="close" onclick={onclose} aria-label="닫기"><Icon name="close" size={16} /></button>
       </header>
       <div class="body">
-        <label class="wide">이름<input bind:this={first} bind:value={name} placeholder="통신요금" required /></label>
+        <div class="wide kind" role="radiogroup" aria-label="종류">
+          <label><input type="radio" name="fixed-kind" checked={!income} onchange={() => (income = false)} /> 나가는 돈</label>
+          <label><input type="radio" name="fixed-kind" checked={income} onchange={() => (income = true)} /> 들어오는 돈 (월급 등)</label>
+        </div>
+        <label class="wide">이름<input bind:this={first} bind:value={name} placeholder={income ? "월급" : "통신요금"} required /></label>
         <label>금액<input bind:value={amount} inputmode="decimal" placeholder="130,000" required /></label>
         <label>매달<span class="day"><input type="number" min="1" max="31" bind:value={day} required />일</span></label>
         <label class="wide">찾을 글자 (키워드)
@@ -77,7 +83,7 @@
           <input bind:value={category} list="fixed-edit-categories" placeholder="없음" spellcheck="false" />
           <datalist id="fixed-edit-categories">{#each categories as c (c)}<option value={c}></option>{/each}</datalist>
         </label>
-        <label>나가는 계좌<input bind:value={account} placeholder="농협" /></label>
+        <label>{income ? "들어오는 계좌" : "나가는 계좌"}<input bind:value={account} placeholder="농협" /></label>
         {#if error}<p class="wide error" role="alert">{error}</p>{/if}
       </div>
       <footer>
@@ -93,6 +99,17 @@
 </div>
 
 <style>
+  .kind {
+    display: flex;
+    gap: 16px;
+    font-size: 13px;
+  }
+  .kind label {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
   .backdrop {
     position: fixed;
     inset: 0;

@@ -20,7 +20,7 @@ const IGNORED_KEY: &str = "fixed_ignored";
 /// A due day this many days past with no payment is still reminded of.
 pub const LATE_DAYS: i64 = 3;
 /// A payment this many days before the due day still pays it.
-const EARLY_DAYS: i64 = 15;
+pub(crate) const EARLY_DAYS: i64 = 15;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FixedExpense {
@@ -36,6 +36,9 @@ pub struct FixedExpense {
     /// The account it is paid from (shown only).
     #[serde(default)]
     pub account: Option<String>,
+    /// Money that comes in every month (salary, allowance) rather than goes out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub income: bool,
 }
 
 pub fn load(root: &Path) -> Vec<FixedExpense> {
@@ -56,6 +59,7 @@ pub fn save(root: &Path, list: &[FixedExpense]) -> Result<Vec<FixedExpense>, Str
             keyword: Some(f.keyword.trim()).filter(|k| !k.is_empty()).unwrap_or(f.name.trim()).to_string(),
             category: blank(f.category.as_ref()),
             account: blank(f.account.as_ref()),
+            income: f.income,
         })
         .collect();
     clean.sort_by(|a, b| a.day.cmp(&b.day).then_with(|| a.name.cmp(&b.name)));
@@ -111,7 +115,7 @@ pub struct FixedReminder {
 /// paid on the 2nd).
 pub fn reminders(list: &[FixedExpense], items: &[FinanceItem], today: Date, before: u32) -> Vec<FixedReminder> {
     let mut out = Vec::new();
-    for f in list {
+    for f in list.iter().filter(|f| !f.income) {
         let keyword = f.keyword.to_lowercase();
         for shift in -1..=1 {
             let month = today.add_months(shift);
@@ -155,7 +159,7 @@ pub struct FixedStatus {
     pub paid: Option<Paid>,
 }
 
-fn due_date(month: &str, day: u32) -> Option<Date> {
+pub(crate) fn due_date(month: &str, day: u32) -> Option<Date> {
     let year: i32 = month.get(..4)?.parse().ok()?;
     let m: u32 = month.get(5..7)?.parse().ok()?;
     let last = days_in_month(year, m);
@@ -164,7 +168,13 @@ fn due_date(month: &str, day: u32) -> Option<Date> {
 
 /// A payment, not a settlement or refund.
 fn is_payment(e: &FinanceItem) -> bool {
-    e.kind == EntryKind::Expense && e.amount > 0 && e.parent_line.is_none()
+    is_record_of(e, false)
+}
+
+/// A payment (or, for `income`, money received), not a settlement or refund.
+pub(crate) fn is_record_of(e: &FinanceItem, income: bool) -> bool {
+    let kind = if income { EntryKind::Income } else { EntryKind::Expense };
+    e.kind == kind && e.amount > 0 && e.parent_line.is_none()
 }
 
 /// This month's state of each fixed expense: the record that paid it (the
@@ -177,7 +187,7 @@ pub fn status(list: &[FixedExpense], items: &[FinanceItem], month: &str) -> Vec<
         let keyword = f.keyword.to_lowercase();
         let best = items
             .iter()
-            .filter(|e| is_payment(e) && !keyword.is_empty())
+            .filter(|e| is_record_of(e, f.income) && !keyword.is_empty())
             .filter(|e| e.date.as_deref().is_some_and(|d| d.starts_with(month)))
             .filter(|e| e.memo.to_lowercase().contains(&keyword))
             .filter(|e| !used.contains(&(e.path.as_str(), e.line)))
@@ -354,7 +364,7 @@ mod tests {
             ("Google·Youtube Sponsorship", 990, 28, 2, Some("카카오페이")),
         ]);
         // Already on the list: not suggested again.
-        let existing = [FixedExpense { name: "디스코드".into(), amount: 1_095_000, day: 15, keyword: "discord".into(), category: None, account: None }];
+        let existing = [FixedExpense { name: "디스코드".into(), amount: 1_095_000, day: 15, keyword: "discord".into(), category: None, account: None, income: false }];
         assert!(suggest(&sample(), &existing, &[]).iter().all(|s| !s.keyword.contains("DISCORD")));
         // Hidden by the user.
         let hidden = suggest(&sample(), &[], &["청약저축".into(), "discord* nitromonthly".into()]);
@@ -364,9 +374,9 @@ mod tests {
     #[test]
     fn reminders_before_and_after_the_due_day() {
         let list = vec![
-            FixedExpense { name: "청약".into(), amount: 2_000_000, day: 15, keyword: "청약저축".into(), category: None, account: None },
-            FixedExpense { name: "가스".into(), amount: 700_000, day: 31, keyword: "씨엔씨티".into(), category: None, account: None },
-            FixedExpense { name: "통신".into(), amount: 13_000_000, day: 1, keyword: "lg u+".into(), category: None, account: None },
+            FixedExpense { name: "청약".into(), amount: 2_000_000, day: 15, keyword: "청약저축".into(), category: None, account: None, income: false },
+            FixedExpense { name: "가스".into(), amount: 700_000, day: 31, keyword: "씨엔씨티".into(), category: None, account: None, income: false },
+            FixedExpense { name: "통신".into(), amount: 13_000_000, day: 1, keyword: "lg u+".into(), category: None, account: None, income: false },
         ];
         let items = sample();
         let at = |d: &str, before: u32| -> Vec<(String, String, i64)> {
@@ -410,9 +420,9 @@ mod tests {
     #[test]
     fn status_finds_this_months_payment() {
         let list = vec![
-            FixedExpense { name: "청약".into(), amount: 2_000_000, day: 15, keyword: "청약저축".into(), category: None, account: Some("농협".into()) },
-            FixedExpense { name: "가스".into(), amount: 700_000, day: 31, keyword: "씨엔씨티".into(), category: None, account: None },
-            FixedExpense { name: "통신".into(), amount: 13_000_000, day: 23, keyword: "lg u+".into(), category: None, account: None },
+            FixedExpense { name: "청약".into(), amount: 2_000_000, day: 15, keyword: "청약저축".into(), category: None, account: Some("농협".into()), income: false },
+            FixedExpense { name: "가스".into(), amount: 700_000, day: 31, keyword: "씨엔씨티".into(), category: None, account: None, income: false },
+            FixedExpense { name: "통신".into(), amount: 13_000_000, day: 23, keyword: "lg u+".into(), category: None, account: None, income: false },
         ];
         let items = sample();
         let s = status(&list, &items, "2026-10");

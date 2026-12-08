@@ -1274,6 +1274,35 @@ fn set_fixed_expenses(state: State<AppState>, window: tauri::WebviewWindow,
     rusidian_core::fixed::save(&root, &list)
 }
 
+/// Money still to come from `today` to `until`: unmet fixed incomes and
+/// expenses, and card bills, with the saved cards.
+#[derive(serde::Serialize)]
+struct ForecastOverview {
+    forecast: rusidian_core::forecast::Forecast,
+    cards: Vec<rusidian_core::forecast::Card>,
+}
+
+#[tauri::command]
+async fn cash_forecast(state: State<'_, AppState>, window: tauri::WebviewWindow,
+    today: String, until: String) -> Result<ForecastOverview, String> {
+    use rusidian_core::{fixed, forecast};
+    let (root, index) = current(&state, window.label())?;
+    let (today, until) = (parse_date(&today)?, parse_date(&until)?);
+    if until < today {
+        return Err("끝 날짜가 오늘보다 앞입니다.".into());
+    }
+    let cards = forecast::load_cards(&root);
+    let items = all_finance(&root, &index);
+    Ok(ForecastOverview { forecast: forecast::forecast(&fixed::load(&root), &cards, &items, today, until), cards })
+}
+
+#[tauri::command]
+fn set_cards(state: State<AppState>, window: tauri::WebviewWindow,
+    list: Vec<rusidian_core::forecast::Card>) -> Result<Vec<rusidian_core::forecast::Card>, String> {
+    let (root, _) = current(&state, window.label())?;
+    rusidian_core::forecast::save_cards(&root, &list)
+}
+
 /// Write the records dated `start..=end` as CSV to `dest` (a path the user
 /// picked in the save dialog). Returns how many rows were written.
 #[tauri::command]
@@ -1721,6 +1750,8 @@ pub fn run() {
             fixed_reminders,
             set_fixed_remind,
             ignore_fixed,
+            cash_forecast,
+            set_cards,
             export_finance_csv,
             import_csv_preview,
             import_csv_plan,
