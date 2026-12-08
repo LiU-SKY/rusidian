@@ -1,4 +1,6 @@
 # Builds the Android app (APK, arm64) and keeps it as a workflow artifact.
+# For a version tag (v0.5.0, ...) it also adds the APK to that tag's GitHub
+# release, which release.yml creates with the Windows installers.
 #
 # Signing: set these repository secrets once, or every build is signed with a
 # throwaway debug key and a phone will refuse to install it over the last one
@@ -13,8 +15,12 @@ name: Android
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -86,3 +92,19 @@ jobs:
           name: rusidian-android
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+      # release.yml makes the release; wait for it (up to 60 min), then attach.
+      - name: Attach the APK to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          apk=$(ls src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk | head -1)
+          out="Rusidian_${TAG#v}_android-arm64.apk"
+          cp "$apk" "$out"
+          for i in $(seq 1 120); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          gh release upload "$TAG" "$out" --clobber
