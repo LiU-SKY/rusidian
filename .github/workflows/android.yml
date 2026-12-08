@@ -1,0 +1,86 @@
+# Builds the Android app (APK, arm64) and keeps it as a workflow artifact.
+#
+# Signing: set these repository secrets once, or every build is signed with a
+# throwaway debug key and a phone will refuse to install it over the last one
+# (uninstalling first deletes the app's own vault):
+#   ANDROID_KEYSTORE_BASE64    base64 of the .jks file
+#   ANDROID_KEYSTORE_PASSWORD  its store password (also used as the key password)
+#   ANDROID_KEY_ALIAS          the key's alias
+# See docs/ANDROID.md for how to make the key.
+
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - name: npm ci
+        run: npm ci
+
+      # The desktop build leaves out "cdylib" (the windows-gnu toolchain can't
+      # link it, see src-tauri/Cargo.toml); Android loads the app as one.
+      - name: Build the library as cdylib too
+        run: sed -i 's/crate-type = \["staticlib", "rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' src-tauri/Cargo.toml
+
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: signing with a throwaway debug key."
+            exit 0
+          fi
+          cd src-tauri/gen/android
+          echo "$KEYSTORE" | base64 -d > release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$PASSWORD"
+            echo "keyAlias=$ALIAS"
+            echo "keyPassword=$PASSWORD"
+          } > keystore.properties
+
+      - name: tauri android build
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: npx tauri android build --apk --target aarch64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rusidian-android
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

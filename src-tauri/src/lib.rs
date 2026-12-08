@@ -27,6 +27,7 @@ struct OpenVault {
 
 mod file_history;
 mod phone_inbox;
+mod phone_local;
 mod subscriptions;
 use rusidian_core::calendars::{self, CalendarSource};
 use rusidian_core::recent as vaults;
@@ -195,7 +196,16 @@ fn startup_vault(app: AppHandle, state: State<AppState>, window: tauri::WebviewW
     if let Some(path) = state.pending.lock().ok().and_then(|mut p| p.remove(window.label())) {
         return Some(path);
     }
-    (window.label() == MAIN_WINDOW).then(|| load_settings(&app).last_vault).flatten()
+    let last = (window.label() == MAIN_WINDOW).then(|| load_settings(&app).last_vault).flatten();
+    // A phone has no folder picker that gives plain paths: the first time,
+    // open a vault in the app's own storage (sync fills it from the PC).
+    #[cfg(mobile)]
+    let last = last.or_else(|| {
+        let dir = app.path().data_dir().ok()?.join("vault");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir.to_string_lossy().into_owned())
+    });
+    last
 }
 
 /// Bring forward the window (other than `except`) that has `path` open.
@@ -207,9 +217,14 @@ fn focus_existing(app: &AppHandle, state: &AppState, except: &str, path: &str) -
         .ok()
         .and_then(|v| v.iter().find(|(l, open)| l.as_str() != except && open.root == root).map(|(l, _)| l.clone()));
     let Some(window) = label.and_then(|l| app.get_webview_window(&l)) else { return false };
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    #[cfg(desktop)]
+    {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    #[cfg(mobile)]
+    let _ = window;
     true
 }
 
@@ -235,6 +250,7 @@ async fn open_window(app: AppHandle, state: State<'_, AppState>, path: Option<St
     }
     // Same look as the main window in tauri.conf.json.
     // "index.html" is the app's root (the dev server in development).
+    #[cfg(desktop)]
     tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
         .title("Rusidian")
         .inner_size(1200.0, 800.0)
@@ -243,6 +259,10 @@ async fn open_window(app: AppHandle, state: State<'_, AppState>, path: Option<St
         .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("창을 열 수 없습니다: {e}"))?;
+    // A phone has one window: the vault opens in it instead.
+    #[cfg(mobile)]
+    return Err("휴대폰에서는 창을 하나만 씁니다.".into());
+    #[cfg(desktop)]
     Ok(())
 }
 
@@ -549,9 +569,33 @@ fn trash_path(state: State<AppState>,
     let full = fileops::check_deletable(&root, &path)?;
     // Recoverable even after the trash is emptied.
     file_history::before_delete(&root, &path);
+    #[cfg(desktop)]
     trash::delete(&full).map_err(|e| format!("휴지통으로 옮기지 못했습니다 ({path}): {e}"))?;
+    #[cfg(mobile)]
+    vault_trash(&root, &path, &full)?;
     write_index(&index).forget(&path);
     Ok(())
+}
+
+/// Phones have no system trash: move the file into the vault's `.trash`
+/// folder, like Obsidian mobile ("Move to Obsidian trash"). A name already
+/// there gets a number.
+#[cfg(mobile)]
+fn vault_trash(root: &std::path::Path, path: &str, full: &std::path::Path) -> Result<(), String> {
+    let dir = root.join(".trash");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("휴지통 폴더를 만들 수 없습니다: {e}"))?;
+    let name = full.file_name().ok_or("이름이 없는 경로입니다.")?.to_string_lossy().to_string();
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && full.is_file() => (s.to_string(), format!(".{e}")),
+        _ => (name.clone(), String::new()),
+    };
+    let mut dest = dir.join(&name);
+    let mut n = 1;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} {n}{ext}"));
+        n += 1;
+    }
+    std::fs::rename(full, &dest).map_err(|e| format!("휴지통으로 옮기지 못했습니다 ({path}): {e}"))
 }
 
 /// Show a file or folder ("" = the vault itself) in Explorer / Finder.
@@ -1643,12 +1687,16 @@ fn open_daily_note(state: State<AppState>,
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        // Updates from the GitHub releases (see `plugins.updater` in tauri.conf.json).
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Android: the phone reads its own bank and card notifications.
+        .plugin(phone_local::init());
+    // Updates from the GitHub releases (see `plugins.updater` in tauri.conf.json).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_process::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -1761,6 +1809,9 @@ pub fn run() {
             phone_inbox::phone_changed,
             phone_inbox::phone_process,
             phone_inbox::phone_reset,
+            phone_local::phone_local_apps,
+            phone_local::phone_local_set_apps,
+            phone_local::phone_local_open_access,
             file_history::history_files,
             file_history::history_versions,
             file_history::history_read,

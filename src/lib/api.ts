@@ -828,11 +828,31 @@ export interface PhoneLogItem {
   result: string;
 }
 
+/** On a phone: its own notification inbox. */
+export interface PhoneLocal {
+  /** Notification access is granted to Rusidian. */
+  access: boolean;
+  /** The inbox file the phone writes (in the app's private storage). */
+  file: string;
+  /** Packages whose notifications are read. */
+  packages: string[];
+}
+
+export interface PhoneLocalApp {
+  package: string;
+  label: string;
+  picked: boolean;
+  /** Looks like a bank, card or pay app by its name. */
+  suggested: boolean;
+}
+
 export interface PhoneInfo {
   setup: PhoneSetup | null;
   log: PhoneLogItem[];
   file_found: boolean;
   template: string;
+  /** Present only in the Android app. */
+  local: PhoneLocal | null;
 }
 
 export interface PhoneResult {
@@ -849,6 +869,12 @@ export const phoneChanged = () => invoke<boolean>("phone_changed");
 export const phoneProcess = (today: string) => invoke<PhoneResult>("phone_process", { today });
 /** Read the whole file again next time (records already written are still recognized). */
 export const phoneReset = () => invoke<void>("phone_reset");
+/** Android: installed apps to pick from. */
+export const phoneLocalApps = () => invoke<PhoneLocalApp[]>("phone_local_apps");
+/** Android: read the notifications of these apps from now on. */
+export const phoneLocalSetApps = (packages: string[]) => invoke<void>("phone_local_set_apps", { packages });
+/** Android: open the system screen that grants notification access. */
+export const phoneLocalOpenAccess = () => invoke<void>("phone_local_open_access");
 
 // ------------------------------------------------------------ file recovery
 

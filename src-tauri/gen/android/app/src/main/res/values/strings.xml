@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"Rusidian"</string>
+    <string name="main_activity_title">"Rusidian"</string>
+    <string name="notification_listener_label">Rusidian 가계부 알림 기록</string>
+</resources>
