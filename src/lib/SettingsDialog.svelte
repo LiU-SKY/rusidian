@@ -122,7 +122,6 @@
       </div>
       {/if}
 
-      {#if !onPhone}
       <div class="row">
         <div class="what">
           <span class="name">업데이트</span>
@@ -131,25 +130,32 @@
               확인하는 중…
             {:else if updates.status === "latest"}
               최신 버전입니다 ({updates.version}).
-            {:else if updates.status === "available" && updates.update}
-              새 버전 {updates.update.version}이 있습니다 (지금 {updates.version}).
+            {:else if updates.status === "available" && updates.needsPermission}
+              새 버전 {updates.newVersion}이 있습니다. Rusidian이 앱을 설치하도록 허용하면 바로, 그다음부터는 저절로 업데이트합니다.
+            {:else if updates.status === "available"}
+              새 버전 {updates.newVersion}이 있습니다 (지금 {updates.version}).
             {:else if updates.status === "installing"}
-              {updates.progress === null ? "내려받는 중…" : `내려받는 중… ${Math.round(updates.progress * 100)}%`} 끝나면 다시 시작합니다.
+              {#if onPhone}
+                내려받는 중… 설치되면 앱이 닫히고, 다시 열면 새 버전입니다.
+              {:else}
+                {updates.progress === null ? "내려받는 중…" : `내려받는 중… ${Math.round(updates.progress * 100)}%`} 끝나면 다시 시작합니다.
+              {/if}
             {:else if updates.status === "error"}
               확인하지 못했습니다: {updates.error}
             {:else}
-              지금 {updates.version || "…"}. 앱을 켤 때 GitHub에서 새 버전을 확인합니다.
+              지금 {updates.version || "…"}. 앱을 켤 때 GitHub에서 새 버전을 확인{onPhone ? "하고 저절로 업데이트" : ""}합니다.
             {/if}
           </span>
         </div>
-        {#if updates.status === "available"}
-          <button class="action primary" onclick={() => updates.install()}>설치하고 다시 시작</button>
+        {#if updates.status === "available" && updates.needsPermission}
+          <button class="action primary" onclick={() => updates.allowInstall()}>허용하러 가기</button>
+        {:else if updates.status === "available"}
+          <button class="action primary" onclick={() => updates.install()}>{onPhone ? "지금 업데이트" : "설치하고 다시 시작"}</button>
         {:else}
           <button class="action" onclick={() => updates.check()}
             disabled={updates.status === "checking" || updates.status === "installing"}>업데이트 확인</button>
         {/if}
       </div>
-      {/if}
     </section>
     {/if}
   </div>
