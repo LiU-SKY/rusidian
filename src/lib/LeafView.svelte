@@ -35,6 +35,8 @@
   import type { Doc } from "./docs.svelte";
   import Editor from "./Editor.svelte";
   import FinanceView from "./FinanceView.svelte";
+  import MobileFinance from "./MobileFinance.svelte";
+  import { mobile } from "./mobile.svelte";
   import GraphView from "./GraphView.svelte";
   import NoteHeader from "./NoteHeader.svelte";
   import Properties from "./Properties.svelte";
@@ -162,7 +164,11 @@
 {:else if leaf.kind === "calendar"}
   <CalendarView {version} onopen={openHere} beforewrite={actions.beforewrite} />
 {:else if leaf.kind === "finance"}
-  <FinanceView {version} onopen={openHere} beforewrite={actions.beforewrite} />
+  {#if mobile.on}
+    <MobileFinance {version} onopen={openHere} beforewrite={actions.beforewrite} />
+  {:else}
+    <FinanceView {version} onopen={openHere} beforewrite={actions.beforewrite} />
+  {/if}
 {:else if leaf.kind === "graph"}
   <GraphView {version} currentPath={leaf.path} bind:local={leaf.graphLocal} onopen={openHere} />
 {:else if leaf.kind === "empty" || !leaf.path}

@@ -177,24 +177,31 @@
      the note name left out (tap the row's text to open it). */
   @media (max-width: 640px) {
     .task {
-      padding: 10px 4px;
-      gap: 12px;
+      min-height: 52px;
+      padding: 12px 4px;
+      gap: 14px;
+      box-sizing: border-box;
     }
     input {
-      width: 20px;
-      height: 20px;
-      margin-top: 1px;
+      width: 24px;
+      height: 24px;
+      margin-top: 0;
     }
     .text {
-      font-size: 15px;
+      font-size: 16px;
     }
     .source {
       display: none;
     }
     .edit {
       opacity: 1;
-      padding: 8px;
-      margin: -6px -4px 0 0;
+      width: 44px;
+      height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      margin: -10px -8px -10px 0;
     }
   }
 </style>

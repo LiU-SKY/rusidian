@@ -661,4 +661,27 @@
     color: var(--danger);
     font-size: 13px;
   }
+  /* Finger-sized: the "more" links and the round checkboxes. */
+  @media (max-width: 640px) {
+    .more {
+      min-height: 44px;
+      margin: -10px -8px;
+      padding: 0 8px;
+      font-size: 14px;
+    }
+    .box {
+      position: relative;
+      width: 26px;
+      height: 26px;
+    }
+    .box::after {
+      content: "";
+      position: absolute;
+      inset: -10px;
+    }
+    .check {
+      width: 44px;
+      height: 44px;
+    }
+  }
 </style>

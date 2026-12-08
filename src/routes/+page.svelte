@@ -20,7 +20,7 @@
   import PrintView from "$lib/PrintView.svelte";
   import TagPane from "$lib/TagPane.svelte";
   import WindowControls from "$lib/WindowControls.svelte";
-  import { mobile } from "$lib/mobile.svelte";
+  import { mobile, onPhone } from "$lib/mobile.svelte";
   import { pushState, replaceState } from "$app/navigation";
   import { DocStore, type Doc } from "$lib/docs.svelte";
   import { fuzzyMatch } from "$lib/fuzzy";
@@ -106,6 +106,12 @@
   const currentPath = $derived(leaf.kind === "file" ? leaf.path : null);
   const activeDoc = $derived(docFor(leaf));
   const isNote = $derived(currentPath?.toLowerCase().endsWith(".md") ?? false);
+
+  // `html.phone` lets dialogs in any component become bottom sheets with
+  // finger-sized controls (see the phone styles at the end).
+  $effect(() => {
+    document.documentElement.classList.toggle("phone", mobile.on);
+  });
 
   // Load a doc for every tab showing a text file; drop docs no tab shows.
   $effect(() => {
@@ -1338,7 +1344,8 @@
     // Look for a new version once, from the main window only (not in `npm run
     // tauri dev`, where it would install a release over the dev build).
     const updateTimer = setTimeout(async () => {
-      if (import.meta.env.DEV) return;
+      // The phone app is installed from an APK; the updater is for Windows.
+      if (import.meta.env.DEV || onPhone) return;
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       if (destroyed || getCurrentWindow().label !== "main") return;
       const u = await updates.check();
@@ -1398,6 +1405,8 @@
   let backlinkCount = $state<number | null>(null);
   let outgoingCount = $state<number | null>(null);
   const viewActive = (kind: ViewKind) => leaf.kind === kind;
+  const SIDE_VIEWS = ["calendar", "tasks", "finance", "graph"] as const;
+  const sideViews = $derived(mobile.on ? [] : SIDE_VIEWS);
 </script>
 
 <svelte:window onkeydown={onKeydown} onpopstate={onPopState} />
@@ -1411,23 +1420,33 @@
   {/if}
   <aside class="sidebar">
     <header class="sidebar-head top-row" data-drag>
+      {#if mobile.on}
+        <span class="vault-name">Rusidian</span>
+      {:else}
       <button class="vault-name" onclick={() => (palette = "vaults")}
         title="{vault ? `${vault.root}\n` : ""}vault 전환 (Ctrl+Shift+O)" aria-label="vault 전환">
         <span class="vault-label">{vault?.name ?? "Rusidian"}</span>
         <Icon name="chevron-down" size={13} />
       </button>
-      {#if vault}
-        <button class="icon" onclick={() => newNoteIn("")} title="새 노트 (Ctrl+N)" aria-label="새 노트"><Icon name="file-plus" size={17} /></button>
-        <button class="icon" onclick={() => newFolderIn("")} title="새 폴더" aria-label="새 폴더"><Icon name="folder-plus" size={17} /></button>
-        <button class="icon" onclick={reload} title="새로고침" aria-label="새로고침"><Icon name="refresh" size={17} /></button>
       {/if}
-      <button class="icon" onclick={() => pickVault()} title="Vault 열기" aria-label="Vault 열기"><Icon name="folder-open" size={17} /></button>
+      {#if vault && mobile.on}
+        <!-- A phone has one vault in the app's own storage: no folders to pick or switch. -->
+        <button class="new-note" onclick={() => { drawerOpen = false; newNoteIn(""); }}><Icon name="file-plus" size={20} /> 새 노트</button>
+      {:else}
+        {#if vault}
+          <button class="icon" onclick={() => newNoteIn("")} title="새 노트 (Ctrl+N)" aria-label="새 노트"><Icon name="file-plus" size={17} /></button>
+          <button class="icon" onclick={() => newFolderIn("")} title="새 폴더" aria-label="새 폴더"><Icon name="folder-plus" size={17} /></button>
+          <button class="icon" onclick={reload} title="새로고침" aria-label="새로고침"><Icon name="refresh" size={17} /></button>
+        {/if}
+        <button class="icon" onclick={() => pickVault()} title="Vault 열기" aria-label="Vault 열기"><Icon name="folder-open" size={17} /></button>
+      {/if}
     </header>
 
     {#if vault}
       <nav class="views" aria-label="보기" use:slider={{ selector: ".active" }}>
         <button onclick={openTodayNote} title="오늘 데일리 노트 (없으면 만들기)"><Icon name="note-pen" /> 오늘의 노트</button>
-        {#each ["calendar", "tasks", "finance", "graph"] as const as kind (kind)}
+        <!-- On a phone the bottom bar has these views, and the graph needs a big screen. -->
+        {#each sideViews as kind (kind)}
           <button class:active={viewActive(kind)} aria-current={viewActive(kind) ? "page" : undefined}
             onclick={() => showView(kind)}><Icon name={VIEW_HEADS[kind].icon} /> {VIEW_HEADS[kind].label}</button>
         {/each}
@@ -1460,6 +1479,10 @@
       </div>
     {/if}
     <footer class="sidebar-foot">
+      {#if mobile.on}
+        <!-- No keyboard palettes and no Git sync (a phone has no git) here. -->
+        <button class="foot-settings" onclick={() => { drawerOpen = false; showSettings = true; }}><Icon name="sliders" size={20} /> 설정</button>
+      {:else}
       <button class="icon" onclick={() => (showSettings = true)} title="설정 (Ctrl+,)" aria-label="설정"><Icon name="sliders" size={17} /></button>
       <button class="icon" onclick={() => (palette = "commands")} title="명령 팔레트 (Ctrl+P)" aria-label="명령 팔레트"><Icon name="command" size={17} /></button>
       {#if vault}
@@ -1480,6 +1503,7 @@
         {#if syncStatus && !syncStatus.ok}
           <button class="sync-error" onclick={() => (showSync = true)} title={syncStatus.text}>동기화 실패</button>
         {/if}
+      {/if}
       {/if}
     </footer>
   </aside>
@@ -2192,7 +2216,7 @@
      tab bar a title bar, and the main views sit in a bar at the bottom. */
   .app.mobile {
     --top-h: 52px;
-    --bottom-h: 60px;
+    --bottom-h: 64px;
     height: 100dvh;
     grid-template-columns: minmax(0, 1fr);
     padding-top: env(safe-area-inset-top);
@@ -2302,5 +2326,110 @@
   }
   .app.mobile .toasts {
     bottom: calc(var(--bottom-h) + 12px);
+  }
+
+  /* Drawer: the app name, one big "new note" button, finger-sized rows. */
+  .app.mobile .sidebar-head {
+    min-height: 64px;
+    padding: 0 12px 0 20px;
+  }
+  .app.mobile .vault-name {
+    margin: 0;
+    padding: 0;
+    font-size: 19px;
+    font-weight: 800;
+  }
+  .new-note,
+  .foot-settings {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .foot-settings {
+    flex: 1;
+    justify-content: flex-start;
+    min-height: 52px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: none;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .app.mobile .sidebar :global(button) {
+    min-height: 44px;
+  }
+  .app.mobile .views {
+    padding: 8px 10px 4px;
+  }
+  .app.mobile .views button {
+    min-height: 52px;
+    gap: 14px;
+    padding: 0 12px;
+    border-radius: 12px;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .app.mobile .tabs button {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  .app.mobile .sidebar :global(.row) {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .app.mobile .sidebar-foot {
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  }
+  .app.mobile .bottom-nav button {
+    font-size: 12px;
+  }
+
+  /* Dialogs in every component slide up from the bottom on a phone, with
+     controls big enough for a finger and text that doesn't zoom the page. */
+  :global(html.phone .backdrop) {
+    align-items: flex-end;
+    justify-content: stretch;
+    padding: 0;
+  }
+  :global(html.phone .backdrop > .dialog) {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    margin: 0;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+    box-sizing: border-box;
+    animation: phone-sheet 0.22s ease-out;
+  }
+  @keyframes -global-phone-sheet {
+    from {
+      transform: translateY(30%);
+      opacity: 0.5;
+    }
+  }
+  :global(html.phone .dialog :where(button)) {
+    min-height: 44px;
+  }
+  :global(html.phone .dialog button.close),
+  :global(html.phone .dialog button[aria-label="닫기"]) {
+    min-width: 44px;
+  }
+  :global(html.phone :where(.dialog, .main) :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select)) {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  :global(html.phone :where(.dialog, .main) :where(input[type="checkbox"]:not(.switch))) {
+    width: 22px;
+    height: 22px;
   }
 </style>
