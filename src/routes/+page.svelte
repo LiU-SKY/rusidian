@@ -113,6 +113,34 @@
     document.documentElement.classList.toggle("phone", mobile.on);
   });
 
+  // Android: paint the status and navigation bars like the app's own top bar
+  // and bottom tabs, with light or dark icons to match the theme picked here
+  // (which can differ from the phone's night mode). MainActivity provides
+  // `window.RusidianBars`.
+  $effect(() => {
+    const dark = settings.resolved === "dark";
+    if (!mobile.on) return;
+    const bars = (window as unknown as { RusidianBars?: { set(dark: boolean, top: number, bottom: number): void } })
+      .RusidianBars;
+    if (!bars) return;
+    /** The first opaque background from the element up, as a 0xAARRGGBB int. */
+    const colorOf = (sel: string) => {
+      for (let el = document.querySelector(sel); el; el = el.parentElement) {
+        const m = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g);
+        if (m && (m.length < 4 || Number(m[3]) > 0)) return (0xff << 24) | (+m[0] << 16) | (+m[1] << 8) | +m[2];
+      }
+      return dark ? 0xff1e1e1e | 0 : -1;
+    };
+    const frame = requestAnimationFrame(() => {
+      try {
+        bars.set(dark, colorOf(".pane-head"), colorOf(".bottom-nav"));
+      } catch {
+        // Older app build without the bridge method: leave the bars as they are.
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   // Load a doc for every tab showing a text file; drop docs no tab shows.
   $effect(() => {
     const paths = new Set(workspace.leaves().filter(isTextLeaf).map((l) => l.path!));
@@ -2427,6 +2455,13 @@
   :global(html.phone :where(.dialog, .main) :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select)) {
     min-height: 48px;
     font-size: 16px;
+  }
+  /* Icon-only buttons (edit pencils, row menus, close) get a finger-sized box. */
+  :global(html.phone :where(.dialog, .main) button:has(> svg.icon:only-child)) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    align-items: center;
   }
   :global(html.phone :where(.dialog, .main) :where(input[type="checkbox"]:not(.switch))) {
     width: 22px;
