@@ -20,6 +20,8 @@
     attach: (note: string, files: File[], pasted: boolean) => Promise<string[]>;
     /** Rename a note in place (`name` without ".md"). */
     rename: (path: string, name: string) => Promise<void>;
+    /** Go to a vault-wide view (the phone's home screen links to them). */
+    show: (kind: "calendar" | "tasks" | "finance") => void;
   }
 </script>
 
@@ -39,6 +41,7 @@
   import Reading from "./Reading.svelte";
   import { settings } from "./settings.svelte";
   import TaskView from "./TaskView.svelte";
+  import TodayView from "./TodayView.svelte";
   import type { Leaf } from "./workspace.svelte";
 
   interface Props {
@@ -152,6 +155,8 @@
     {/if}
     <button class="primary" onclick={actions.pickVault}>{recentVaults.length ? "다른 폴더 열기" : "Vault 폴더 열기"}</button>
   </div>
+{:else if leaf.kind === "today"}
+  <TodayView {version} onopen={openHere} beforewrite={actions.beforewrite} onshow={actions.show} />
 {:else if leaf.kind === "tasks"}
   <TaskView {version} onopen={openHere} beforewrite={actions.beforewrite} />
 {:else if leaf.kind === "calendar"}

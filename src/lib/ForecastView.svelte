@@ -506,8 +506,21 @@
   .add-btn:hover {
     background: var(--hover);
   }
-  @media (max-width: 560px) {
+  /* Phone: the three totals side by side, smaller. */
+  @media (max-width: 640px) {
     .tiles {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .tile {
+      padding: 10px 8px;
+      min-width: 0;
+    }
+    .value {
+      font-size: 15px;
+      overflow-wrap: anywhere;
+    }
+    .card-form {
       grid-template-columns: 1fr;
     }
   }

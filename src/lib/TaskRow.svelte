@@ -172,4 +172,29 @@
   .time {
     color: var(--accent);
   }
+
+  /* Phone: bigger checkbox, the edit button always there (no hover on touch),
+     the note name left out (tap the row's text to open it). */
+  @media (max-width: 640px) {
+    .task {
+      padding: 10px 4px;
+      gap: 12px;
+    }
+    input {
+      width: 20px;
+      height: 20px;
+      margin-top: 1px;
+    }
+    .text {
+      font-size: 15px;
+    }
+    .source {
+      display: none;
+    }
+    .edit {
+      opacity: 1;
+      padding: 8px;
+      margin: -6px -4px 0 0;
+    }
+  }
 </style>

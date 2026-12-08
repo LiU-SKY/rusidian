@@ -314,4 +314,31 @@
     margin: 0;
     padding: 0;
   }
+
+  /* Phone: the title bar already says 할일; the add row wraps under the text. */
+  @media (max-width: 640px) {
+    .tasks {
+      padding: 12px 12px 0;
+    }
+    h1 {
+      display: none;
+    }
+    .add {
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .add-text {
+      flex: 1 1 100%;
+    }
+    .add-due {
+      flex: 1;
+    }
+    .add button {
+      padding: 0 22px;
+    }
+    input:not([type="checkbox"]) {
+      font-size: 15px;
+      padding: 9px 10px;
+    }
+  }
 </style>

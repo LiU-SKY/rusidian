@@ -1217,4 +1217,61 @@
     color: inherit;
     cursor: pointer;
   }
+
+  /* Phone: a compact month (items as small bars; the chosen day's list below
+     shows them in full), header on two rows. */
+  @media (max-width: 640px) {
+    .calendar {
+      padding: 12px 10px 0;
+    }
+    .head {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    h1 {
+      flex: 1 1 100%;
+      font-size: 20px;
+    }
+    .modes button {
+      padding: 6px 14px;
+    }
+    .nav {
+      flex: 1;
+      justify-content: flex-end;
+    }
+    .nav button {
+      padding: 6px 10px;
+    }
+    .cell {
+      min-height: 54px;
+      padding: 3px 2px;
+      gap: 2px;
+    }
+    .cell-head {
+      justify-content: center;
+    }
+    .note-dot,
+    .done-count,
+    .more {
+      display: none;
+    }
+    .cell .chip {
+      height: 4px;
+      padding: 0;
+      font-size: 0;
+      border-radius: 2px;
+      background: var(--accent);
+      opacity: 0.6;
+    }
+    .cell .chip.overdue {
+      background: var(--danger);
+    }
+    .cell .chip.ext {
+      border-left: 0;
+      background: var(--cal);
+    }
+    .day {
+      margin-top: 14px;
+    }
+  }
 </style>

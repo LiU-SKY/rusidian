@@ -1539,4 +1539,83 @@
     display: inline-block;
     height: 12px;
   }
+
+  /* Phone: header rows stacked, buttons in one scrolling row, the add form
+     on two lines, budgets without the status column. */
+  @media (max-width: 640px) {
+    .finance {
+      padding: 14px 12px 0;
+    }
+    .head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+    h1 {
+      font-size: 20px;
+    }
+    .tabs {
+      display: flex;
+      margin: 0;
+    }
+    .seg.tabs button {
+      flex: 1;
+      justify-content: center;
+      text-align: center;
+      padding: 7px 4px;
+    }
+    .nav {
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+    .nav button {
+      flex: none;
+      white-space: nowrap;
+      padding: 7px 12px;
+      font-size: 13px;
+    }
+    .add .amount {
+      flex: 1;
+      width: auto;
+    }
+    .add .memo {
+      flex: 1 1 100%;
+    }
+    .add .cat,
+    .add .date {
+      flex: 1;
+      width: auto;
+    }
+    .add input {
+      padding: 9px 10px;
+      font-size: 15px;
+    }
+    .add .submit {
+      flex: 1 1 100%;
+      padding: 10px;
+    }
+    .tiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .tile {
+      min-width: 0;
+      padding: 12px;
+    }
+    .tile .value {
+      font-size: 19px;
+      overflow-wrap: anywhere;
+    }
+    .tile .sub {
+      white-space: normal;
+    }
+    .budget-row {
+      grid-template-columns: 64px minmax(0, 1fr) auto;
+      gap: 8px;
+    }
+    .b-status {
+      display: none;
+    }
+  }
 </style>

@@ -20,6 +20,7 @@
   import PrintView from "$lib/PrintView.svelte";
   import TagPane from "$lib/TagPane.svelte";
   import WindowControls from "$lib/WindowControls.svelte";
+  import { mobile } from "$lib/mobile.svelte";
   import { DocStore, type Doc } from "$lib/docs.svelte";
   import { fuzzyMatch } from "$lib/fuzzy";
   import type { IconName } from "$lib/icons";
@@ -161,6 +162,13 @@
       // Tabs, recent files and open folders belong to each vault.
       const saved = readStored(WORKSPACE_KEY + info.root);
       if (!saved || !workspace.restore(saved, (p) => files.has(p))) workspace.reset();
+      // The phone opens on its home screen, one view at a time.
+      if (mobile.on) {
+        if (workspace.panes.length > 1) workspace.unsplit();
+        backStack = [];
+        workspace.leaf.kind = "today";
+        workspace.leaf.path = null;
+      }
       try {
         const list = JSON.parse(readStored(RECENT_KEY + info.root) ?? "[]");
         recent = Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && files.has(p)) : [];
@@ -465,7 +473,10 @@
    */
   async function openPath(path: string, newTab = false) {
     let target = workspace.leaf;
-    if (newTab || (target.kind !== "file" && target.kind !== "empty")) target = workspace.newTab();
+    if (mobile.on) {
+      remember();
+      drawerOpen = false;
+    } else if (newTab || (target.kind !== "file" && target.kind !== "empty")) target = workspace.newTab();
     else workspace.focus(workspace.pane);
     target.kind = "file";
     target.path = path;
@@ -474,13 +485,59 @@
     await tick();
   }
 
+  // ------------------------------------------------------------- phone
+  /** The sidebar slid over the content (phone layout). */
+  let drawerOpen = $state(false);
+  /** Where the phone's back button goes: earlier views and notes, newest last. */
+  let backStack: { kind: Leaf["kind"]; path: string | null; reading: boolean }[] = [];
+
+  /** Keep the shown view to come back to, and give the back button a step to take. */
+  function remember() {
+    const l = workspace.leaf;
+    if (l.kind === "empty") return;
+    backStack.push({ kind: l.kind, path: l.path, reading: l.reading });
+    if (backStack.length > 30) backStack.shift();
+    history.pushState({ rusidian: backStack.length }, "");
+  }
+
+  function onPopState() {
+    if (drawerOpen) {
+      drawerOpen = false;
+      return;
+    }
+    const prev = backStack.pop();
+    if (!prev) return;
+    const l = workspace.leaf;
+    l.kind = prev.kind;
+    l.path = prev.path;
+    l.reading = prev.reading;
+  }
+
+  /** The phone's top bar: the shown view or note. */
+  const mobileTitle = $derived(
+    workspace.leaf.kind === "today" ? (vault?.name ?? "Rusidian") : tabTitle(workspace.leaf),
+  );
+  const BOTTOM: { kind: "today" | "calendar" | "tasks" | "finance"; label: string; icon: IconName }[] = [
+    { kind: "today", label: "오늘", icon: "home" },
+    { kind: "calendar", label: "캘린더", icon: "calendar" },
+    { kind: "tasks", label: "할일", icon: "check-square" },
+    { kind: "finance", label: "재무", icon: "wallet" },
+  ];
+
   /** A view (calendar, tasks, …): focus its tab if one is open, else open one. */
   function showView(kind: ViewKind, opts: { local?: boolean } = {}) {
     if (!vault) return;
     const center = currentPath;
-    const found = workspace.find(kind);
+    const found = mobile.on ? null : workspace.find(kind);
     let target: Leaf;
-    if (found) {
+    if (mobile.on) {
+      // One view at a time: the shown one changes, and the back button returns.
+      if (workspace.leaf.kind !== kind) remember();
+      drawerOpen = false;
+      target = workspace.leaf;
+      target.path = null;
+      target.reading = false;
+    } else if (found) {
       workspace.focus(found.pane, found.index);
       target = found.pane.tabs[found.index];
     } else if (workspace.leaf.kind === "empty") {
@@ -748,6 +805,7 @@
     },
     attach: attachFiles,
     rename: (path, name) => renameItem(path, false, name),
+    show: (kind) => showView(kind),
   };
 
   /** Save pasted / dropped files next to a note (Obsidian's attachment folder). */
@@ -1262,6 +1320,7 @@
 
   // ------------------------------------------------------------- tab labels
   const VIEW_HEADS: Record<ViewKind, { label: string; icon: IconName }> = {
+    today: { label: "오늘", icon: "home" },
     tasks: { label: "할일", icon: "check-square" },
     calendar: { label: "캘린더", icon: "calendar" },
     finance: { label: "재무", icon: "wallet" },
@@ -1293,12 +1352,15 @@
   const viewActive = (kind: ViewKind) => leaf.kind === kind;
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onpopstate={onPopState} />
 
 <!-- No native title bar: the top row of each pane is the drag area and the
      window buttons sit at the right end of the rightmost top row. -->
-<div class="app" class:with-right={rightPanel}>
-  <WindowControls />
+<div class="app" class:with-right={rightPanel && !mobile.on} class:mobile={mobile.on} class:drawer-open={drawerOpen}>
+  {#if !mobile.on}<WindowControls />{/if}
+  {#if mobile.on && drawerOpen}
+    <div class="scrim" role="presentation" onclick={() => (drawerOpen = false)}></div>
+  {/if}
   <aside class="sidebar">
     <header class="sidebar-head top-row" data-drag>
       <button class="vault-name" onclick={() => (palette = "vaults")}
@@ -1382,7 +1444,15 @@
       <section class="pane" class:focused={pi === workspace.activePane && workspace.panes.length > 1}
         onpointerdowncapture={() => (workspace.activePane = pi)} aria-label="창 {pi + 1}">
         <header class="pane-head top-row" data-drag>
-          {#if vault}
+          {#if vault && mobile.on}
+            <button class="icon bar-btn" onclick={() => (drawerOpen = true)} aria-label="메뉴 (파일·검색·북마크)"><Icon name="menu" size={22} /></button>
+            <h1 class="bar-title">{mobileTitle}</h1>
+            {#if shownIsNote}
+              <button class="icon bar-btn" class:on={shown.reading} aria-pressed={shown.reading} onclick={() => toggleReading(shown)}
+                aria-label={shown.reading ? "편집하기" : "읽기 보기"}><Icon name={shown.reading ? "pencil" : "book-open"} size={20} /></button>
+            {/if}
+            <button class="icon bar-btn" onclick={() => (palette = "switcher")} aria-label="노트 찾기"><Icon name="search" size={20} /></button>
+          {:else if vault}
             <div class="tabbar" role="tablist" aria-label="탭">
               {#each pane.tabs as t, ti (t.id)}
                 {@const tDoc = docFor(t)}
@@ -1435,6 +1505,22 @@
         {/key}
       </section>
     {/each}
+
+    {#if mobile.on && vault}
+      <nav class="bottom-nav" aria-label="주요 화면">
+        {#each BOTTOM as b (b.kind)}
+          {@const on = workspace.leaf.kind === b.kind}
+          <button class:on aria-current={on ? "page" : undefined} onclick={() => showView(b.kind)}>
+            <Icon name={b.icon} size={22} />
+            <span>{b.label}</span>
+          </button>
+        {/each}
+        <button class:on={drawerOpen} onclick={() => (drawerOpen = true)}>
+          <Icon name="file" size={22} />
+          <span>노트</span>
+        </button>
+      </nav>
+    {/if}
 
     <div class="toasts" aria-live="polite">
       {#if error}
@@ -2051,5 +2137,113 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+  }
+
+  /* ---------------------------------------------------------------- phone
+     One view at a time: the sidebar becomes a drawer over the content, the
+     tab bar a title bar, and the main views sit in a bar at the bottom. */
+  .app.mobile {
+    --top-h: 52px;
+    --bottom-h: 60px;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: env(safe-area-inset-top);
+    box-sizing: border-box;
+  }
+  .app.mobile .sidebar {
+    position: fixed;
+    z-index: 50;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(320px, 86vw);
+    padding-top: env(safe-area-inset-top);
+    box-sizing: border-box;
+    transform: translateX(-102%);
+    transition: transform 0.22s ease-out;
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.18);
+  }
+  .app.mobile.drawer-open .sidebar {
+    transform: none;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgb(0 0 0 / 0.32);
+    animation: view-in 0.2s ease-out backwards;
+  }
+  .app.mobile .rightbar {
+    display: none;
+  }
+  .app.mobile .main {
+    display: flex;
+    flex-direction: column;
+  }
+  .app.mobile .pane {
+    flex: 1;
+    min-height: 0;
+  }
+  .app.mobile .pane-head,
+  .app.mobile .pane:last-of-type .pane-head {
+    gap: 2px;
+    padding: 0 6px;
+    background: var(--bg);
+  }
+  .bar-btn {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+  }
+  .bar-btn.on {
+    color: var(--accent);
+  }
+  .bar-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0 4px;
+    font-size: 17px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bottom-nav {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    height: var(--bottom-h);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    background: var(--bg-side);
+  }
+  .bottom-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-nav button.on {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  /* Bigger touch targets in the drawer. */
+  .app.mobile .sidebar :global(button) {
+    min-height: 36px;
+  }
+  .app.mobile .toasts {
+    bottom: calc(var(--bottom-h) + 12px);
   }
 </style>
