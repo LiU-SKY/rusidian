@@ -523,5 +523,8 @@
     .card-form {
       grid-template-columns: 1fr;
     }
+    .hint {
+      margin: 6px 0;
+    }
   }
 </style>

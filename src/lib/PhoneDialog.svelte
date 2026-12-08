@@ -213,14 +213,21 @@
     </header>
 
     <div class="body">
+      {#if info?.local}
+        <p class="help lead">
+          이 휴대폰에 온 은행·카드·페이 알림을 읽어 가계부에 적습니다. 앱을 열 때와 열려 있는 동안 <b>30초마다</b> 적고,
+          알림 내용은 이 휴대폰 안에만 저장되며 외부 서버로 보내지 않습니다.
+        </p>
+      {:else}
       <p class="help lead">
         휴대폰에 온 은행·카드·페이 알림을 휴대폰이 파일 하나에 적어 두면, 그 파일을 이 컴퓨터로 동기화해 Rusidian이 <b>30초마다</b> 읽고
         가계부에 적습니다. 알림 내용은 휴대폰과 이 컴퓨터 사이에서만 오가고, 외부 서버에는 저장되지 않습니다.
       </p>
+      {/if}
       {#if error}<p class="warn" role="alert">{error}</p>{/if}
 
       <section>
-        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b> — 이 컴퓨터에서 이 vault로 알림을 받아 적습니다</span></label>
+        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b> — {info?.local ? "이 휴대폰의 알림을 이 vault에 적습니다" : "이 컴퓨터에서 이 vault로 알림을 받아 적습니다"}</span></label>
         {#if info?.local}
           <div class="local">
             <p class="help">이 휴대폰이 고른 앱의 알림을 <b>직접</b> 읽어 앱 안에만 저장합니다. MacroDroid·Syncthing은 필요 없습니다.</p>

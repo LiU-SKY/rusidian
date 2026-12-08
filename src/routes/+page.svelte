@@ -21,6 +21,7 @@
   import TagPane from "$lib/TagPane.svelte";
   import WindowControls from "$lib/WindowControls.svelte";
   import { mobile } from "$lib/mobile.svelte";
+  import { pushState } from "$app/navigation";
   import { DocStore, type Doc } from "$lib/docs.svelte";
   import { fuzzyMatch } from "$lib/fuzzy";
   import type { IconName } from "$lib/icons";
@@ -497,7 +498,8 @@
     if (l.kind === "empty") return;
     backStack.push({ kind: l.kind, path: l.path, reading: l.reading });
     if (backStack.length > 30) backStack.shift();
-    history.pushState({ rusidian: backStack.length }, "");
+    // Shallow routing: SvelteKit keeps the page, the back button pops this entry.
+    pushState("", { rusidianBack: backStack.length });
   }
 
   function onPopState() {

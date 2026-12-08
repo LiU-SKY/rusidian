@@ -1565,9 +1565,7 @@
       padding: 7px 4px;
     }
     .nav {
-      overflow-x: auto;
-      scrollbar-width: none;
-      padding-bottom: 2px;
+      flex-wrap: wrap;
     }
     .nav button {
       flex: none;

@@ -137,7 +137,8 @@
 
   <form class="add" onsubmit={add}>
     <input class="add-text" bind:value={newText} placeholder="오늘 데일리 노트에 할일 추가…" aria-label="새 할일" />
-    <input class="add-due" type="date" bind:value={newDue} aria-label="마감일" title="마감일 (선택)" />
+    <label class="due-wrap"><span class="due-label">마감</span>
+      <input class="add-due" type="date" bind:value={newDue} aria-label="마감일" title="마감일 (선택)" /></label>
     <button type="submit" disabled={!newText.trim()}>추가</button>
   </form>
 
@@ -228,6 +229,20 @@
   .add-text,
   .filter {
     flex: 1;
+  }
+  .due-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .due-wrap .add-due {
+    flex: 1;
+  }
+  .due-label {
+    display: none;
+    flex: none;
+    font-size: 13px;
+    color: var(--text-muted);
   }
   .add-due {
     color-scheme: light dark;
@@ -330,8 +345,11 @@
     .add-text {
       flex: 1 1 100%;
     }
-    .add-due {
+    .due-wrap {
       flex: 1;
+    }
+    .due-label {
+      display: inline;
     }
     .add button {
       padding: 0 22px;
