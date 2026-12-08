@@ -21,7 +21,7 @@
   import TagPane from "$lib/TagPane.svelte";
   import WindowControls from "$lib/WindowControls.svelte";
   import { mobile } from "$lib/mobile.svelte";
-  import { pushState } from "$app/navigation";
+  import { pushState, replaceState } from "$app/navigation";
   import { DocStore, type Doc } from "$lib/docs.svelte";
   import { fuzzyMatch } from "$lib/fuzzy";
   import type { IconName } from "$lib/icons";
@@ -499,18 +499,58 @@
     backStack.push({ kind: l.kind, path: l.path, reading: l.reading });
     if (backStack.length > 30) backStack.shift();
     // Shallow routing: SvelteKit keeps the page, the back button pops this entry.
-    pushState("", { rusidianBack: backStack.length });
+    // Leaving the drawer or a dialog for a view: its entry becomes the view's.
+    if (overlayEntry) {
+      overlayEntry = false;
+      replaceState("", { rusidianBack: backStack.length });
+    } else pushState("", { rusidianBack: backStack.length });
   }
+
+  // A dialog or the drawer gets its own history entry, pushed as it opens
+  // (still inside the tap). Pushing one back from inside popstate instead
+  // has no user activation, so the WebView skips over the entries around it
+  // and the next back leaves the app.
+  let overlayEntry = false;
+  let ignorePop = false;
+  const overlayShown = () => drawerOpen || !!document.querySelector('[aria-modal="true"]');
+
+  function syncOverlay() {
+    if (!mobile.on) return;
+    const open = overlayShown();
+    if (open && !overlayEntry) {
+      overlayEntry = true;
+      pushState("", { rusidianBack: backStack.length });
+    } else if (!open && overlayEntry) {
+      // Closed some other way (its button, Escape): drop the entry it had.
+      overlayEntry = false;
+      ignorePop = true;
+      history.back();
+    }
+  }
+
+  onMount(() => {
+    const watch = new MutationObserver(() => syncOverlay());
+    watch.observe(document.body, { childList: true, subtree: true, attributeFilter: ["aria-modal"] });
+    return () => watch.disconnect();
+  });
+
+  $effect(() => {
+    void drawerOpen;
+    untrack(syncOverlay);
+  });
 
   function onPopState() {
     if (!mobile.on) return;
-    // Back closes what is on top first (a dialog, the drawer). The history
-    // entry it used is put back, so the next back still goes to the view before.
-    const modal = document.querySelector<HTMLElement>('[aria-modal="true"]');
-    if (modal || drawerOpen) {
+    if (ignorePop) {
+      ignorePop = false;
+      return;
+    }
+    // Back closes what is on top first (a dialog, the drawer).
+    if (overlayEntry) {
+      overlayEntry = false;
+      const modal = document.querySelector<HTMLElement>('[aria-modal="true"]');
       if (modal) modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       drawerOpen = false;
-      if (backStack.length) pushState("", { rusidianBack: backStack.length });
       return;
     }
     const prev = backStack.pop();
