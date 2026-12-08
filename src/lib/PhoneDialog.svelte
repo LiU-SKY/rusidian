@@ -2,7 +2,10 @@
   import { onMount } from "svelte";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { phoneGet, phoneProcess, phoneReset, phoneSet, type PhoneInfo, type PhoneLogItem, type PhoneSetup } from "./api";
+  import {
+    phoneGet, phoneLocalApps, phoneLocalOpenAccess, phoneLocalSetApps, phoneProcess, phoneReset, phoneSet,
+    type PhoneInfo, type PhoneLocalApp, type PhoneLogItem, type PhoneSetup,
+  } from "./api";
   import { localDate } from "./dates";
   import Icon from "./Icon.svelte";
 
@@ -40,18 +43,58 @@
     const before = document.activeElement as HTMLElement | null;
     load(true);
     dialog?.focus();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
       if (before?.isConnected) before.focus();
     };
   });
 
+  // ------------------------------------------------ Android: this phone's own notifications
+  /** Installed apps (loaded when the list is opened). */
+  let apps = $state<PhoneLocalApp[] | null>(null);
+  let picked = $state<Set<string>>(new Set());
+  let appFilter = $state("");
+
+  async function loadApps() {
+    try {
+      apps = await phoneLocalApps();
+      picked = new Set(apps.filter((a) => a.picked).map((a) => a.package));
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function toggleApp(pkg: string, on: boolean) {
+    const next = new Set(picked);
+    if (on) next.add(pkg);
+    else next.delete(pkg);
+    picked = next;
+    try {
+      await phoneLocalSetApps([...next]);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  const shownApps = $derived(
+    (apps ?? []).filter((a) => !appFilter.trim() || a.label.toLowerCase().includes(appFilter.trim().toLowerCase())),
+  );
+
+  /** Back from the system settings: see whether access was granted. */
+  function onVisible() {
+    if (document.visibilityState === "visible" && info?.local) load(false);
+  }
+
   async function load(fill: boolean) {
     try {
       info = await phoneGet();
+      if (fill && info.local && !apps) loadApps();
       if (fill) {
         const s = info.setup ?? DEFAULT;
         enabled = info.setup ? s.enabled : true;
-        file = s.file;
+        // On the phone the inbox is always its own file.
+        file = info.local ? info.local.file : s.file;
         note = s.note || DEFAULT.note;
         own = s.rules.own.join(", ");
         atm = s.rules.atm_lab_cost;
@@ -170,14 +213,50 @@
     </header>
 
     <div class="body">
+      {#if info?.local}
+        <p class="help lead">
+          이 휴대폰에 온 은행·카드·페이 알림을 읽어 가계부에 적습니다. 앱을 열 때와 열려 있는 동안 <b>30초마다</b> 적고,
+          알림 내용은 이 휴대폰 안에만 저장되며 외부 서버로 보내지 않습니다.
+        </p>
+      {:else}
       <p class="help lead">
         휴대폰에 온 은행·카드·페이 알림을 휴대폰이 파일 하나에 적어 두면, 그 파일을 이 컴퓨터로 동기화해 Rusidian이 <b>30초마다</b> 읽고
         가계부에 적습니다. 알림 내용은 휴대폰과 이 컴퓨터 사이에서만 오가고, 외부 서버에는 저장되지 않습니다.
       </p>
+      {/if}
       {#if error}<p class="warn" role="alert">{error}</p>{/if}
 
       <section>
-        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b> — 이 컴퓨터에서 이 vault로 알림을 받아 적습니다</span></label>
+        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b> — {info?.local ? "이 휴대폰의 알림을 이 vault에 적습니다" : "이 컴퓨터에서 이 vault로 알림을 받아 적습니다"}</span></label>
+        {#if info?.local}
+          <div class="local">
+            <p class="help">이 휴대폰이 고른 앱의 알림을 <b>직접</b> 읽어 앱 안에만 저장합니다. MacroDroid·Syncthing은 필요 없습니다.</p>
+            {#if info.local.access}
+              <p class="help ok">✓ 알림 접근이 허용되어 있습니다.</p>
+            {:else}
+              <p class="help bad">알림 접근이 꺼져 있습니다. 아래 버튼을 눌러 <b>Rusidian 가계부 알림 기록</b>을 켜 주세요.</p>
+              <p class="help">"제한된 설정" 때문에 켜지지 않으면: 설정 → 애플리케이션 → Rusidian → 오른쪽 위 ⋮ → <b>제한된 설정 허용</b> 후 다시 시도하세요.</p>
+            {/if}
+            <button onclick={() => phoneLocalOpenAccess().catch((e) => (error = String(e)))}>알림 접근 설정 열기</button>
+            <h3>알림을 읽을 앱 <span class="n">{picked.size}개</span></h3>
+            <p class="help">은행·카드·페이 앱만 고르세요. 고르지 않은 앱의 알림은 읽지도 저장하지도 않습니다. 카드 결제가 문자로 오면 문자 앱을 고르세요.</p>
+            <input class="filter" bind:value={appFilter} placeholder="앱 이름으로 찾기" />
+            {#if apps === null}
+              <p class="help">앱 목록을 불러오는 중…</p>
+            {:else}
+              <ul class="apps">
+                {#each shownApps as a (a.package)}
+                  <li>
+                    <label class="item">
+                      <input type="checkbox" checked={picked.has(a.package)} onchange={(e) => toggleApp(a.package, e.currentTarget.checked)} />
+                      <span>{a.label}{#if a.suggested && !picked.has(a.package)} <span class="suggest">금융 앱?</span>{/if}</span>
+                    </label>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {:else}
         <label class="field">알림 파일 (휴대폰에서 동기화되어 오는 파일)
           <span class="pick">
             <input class="mono" bind:value={file} placeholder="C:\Users\…\Sync\가계부 알림.txt" spellcheck="false" />
@@ -188,6 +267,7 @@
           <p class={["help", { bad: !info.file_found }]}>
             {info.file_found ? "파일을 찾았습니다." : "아직 파일이 없습니다. 휴대폰에서 알림이 한 번 적히고 동기화되면 생깁니다."}
           </p>
+        {/if}
         {/if}
         <label class="field">기록할 노트
           <input class="mono" bind:value={note} placeholder="가계부/YYYY-MM" spellcheck="false" />
@@ -210,6 +290,7 @@
           분류는 같은 가게의 이전 기록을 따르고, 처음 보는 곳은 <code>#기타</code>로 적습니다.</p>
       </section>
 
+      {#if !info?.local}
       <details>
         <summary>휴대폰 준비하기 (안드로이드)</summary>
         <ol class="steps">
@@ -233,6 +314,7 @@
           <li>컴퓨터의 Syncthing 폴더에 생긴 <code>가계부 알림.txt</code>를 위에서 고르고 저장합니다. 컴퓨터가 꺼져 있던 동안의 알림은 다음에 켤 때 한꺼번에 적힙니다.</li>
         </ol>
       </details>
+      {/if}
 
       <section class="log">
         <div class="log-head">
@@ -270,6 +352,48 @@
 </div>
 
 <style>
+  .local {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .local h3 .n {
+    font-weight: 400;
+    color: var(--text-faint);
+  }
+  .help.ok {
+    color: var(--accent);
+  }
+  .filter {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    padding: 5px 8px;
+  }
+  .apps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    max-height: 260px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .apps li {
+    padding: 4px 8px;
+  }
+  .apps li + li {
+    border-top: 1px solid var(--border);
+  }
+  .suggest {
+    font-size: 11px;
+    color: var(--accent);
+  }
   .backdrop {
     position: fixed;
     inset: 0;

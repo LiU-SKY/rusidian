@@ -12,6 +12,7 @@ pub mod attachments;
 pub mod bookmarks;
 pub mod finance;
 pub mod fixed;
+pub mod forecast;
 pub mod finance_import;
 pub mod frontmatter;
 pub mod gitsync;

@@ -266,6 +266,8 @@ export interface FixedExpense {
   keyword: string;
   category: string | null;
   account: string | null;
+  /** Money that comes in every month (salary) rather than goes out. */
+  income?: boolean;
 }
 export interface FixedStatus {
   /** Position in the list. */
@@ -305,6 +307,38 @@ export const setFixedRemind = (days: number | null) => invoke<void>("set_fixed_r
 /** Hide a suggested fixed expense (null: show the hidden ones again). */
 export const ignoreFixed = (keyword: string | null) => invoke<void>("ignore_fixed", { keyword });
 export const setFixedExpenses = (list: FixedExpense[]) => invoke<FixedExpense[]>("set_fixed_expenses", { list });
+/** A credit card whose bill is taken from the bank on its payment day. */
+export interface Card {
+  name: string;
+  /** Text in a record's memo that marks a use of the card (e.g. "[국민카드]"). */
+  keyword: string;
+  /** Day of the month the bill is paid. */
+  pay_day: number;
+  /** Day of the month a usage period starts (1: the whole previous month). */
+  start_day: number;
+}
+/** Money still to come on one day. */
+export interface Upcoming {
+  date: string;
+  /** Days from today: 0 today, negative when late. */
+  days: number;
+  name: string;
+  /** × 100, always positive. */
+  amount: number;
+  income: boolean;
+  source: "fixed" | "card";
+  /** Card bill whose usage period is still open. */
+  partial: boolean;
+  period: string | null;
+  uses: number;
+}
+export interface ForecastOverview {
+  forecast: { items: Upcoming[]; income: number; expense: number };
+  cards: Card[];
+}
+export const cashForecast = (today: string, until: string) =>
+  invoke<ForecastOverview>("cash_forecast", { today, until });
+export const setCards = (list: Card[]) => invoke<Card[]>("set_cards", { list });
 export const setBudgets = (budgets: Budgets) => invoke<Budgets>("set_budgets", { budgets });
 /** Which CSV column (0-based) holds what. */
 export interface ImportMapping {
@@ -794,11 +828,31 @@ export interface PhoneLogItem {
   result: string;
 }
 
+/** On a phone: its own notification inbox. */
+export interface PhoneLocal {
+  /** Notification access is granted to Rusidian. */
+  access: boolean;
+  /** The inbox file the phone writes (in the app's private storage). */
+  file: string;
+  /** Packages whose notifications are read. */
+  packages: string[];
+}
+
+export interface PhoneLocalApp {
+  package: string;
+  label: string;
+  picked: boolean;
+  /** Looks like a bank, card or pay app by its name. */
+  suggested: boolean;
+}
+
 export interface PhoneInfo {
   setup: PhoneSetup | null;
   log: PhoneLogItem[];
   file_found: boolean;
   template: string;
+  /** Present only in the Android app. */
+  local: PhoneLocal | null;
 }
 
 export interface PhoneResult {
@@ -815,6 +869,12 @@ export const phoneChanged = () => invoke<boolean>("phone_changed");
 export const phoneProcess = (today: string) => invoke<PhoneResult>("phone_process", { today });
 /** Read the whole file again next time (records already written are still recognized). */
 export const phoneReset = () => invoke<void>("phone_reset");
+/** Android: installed apps to pick from. */
+export const phoneLocalApps = () => invoke<PhoneLocalApp[]>("phone_local_apps");
+/** Android: read the notifications of these apps from now on. */
+export const phoneLocalSetApps = (packages: string[]) => invoke<void>("phone_local_set_apps", { packages });
+/** Android: open the system screen that grants notification access. */
+export const phoneLocalOpenAccess = () => invoke<void>("phone_local_open_access");
 
 // ------------------------------------------------------------ file recovery
 

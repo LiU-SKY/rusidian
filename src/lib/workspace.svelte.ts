@@ -4,7 +4,7 @@
 
 import { movedPath } from "./api";
 
-export type LeafKind = "empty" | "file" | "tasks" | "calendar" | "finance" | "graph";
+export type LeafKind = "empty" | "file" | "today" | "tasks" | "calendar" | "finance" | "graph";
 export type ViewKind = Exclude<LeafKind, "empty" | "file">;
 
 let nextId = 0;

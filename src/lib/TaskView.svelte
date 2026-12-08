@@ -137,7 +137,8 @@
 
   <form class="add" onsubmit={add}>
     <input class="add-text" bind:value={newText} placeholder="오늘 데일리 노트에 할일 추가…" aria-label="새 할일" />
-    <input class="add-due" type="date" bind:value={newDue} aria-label="마감일" title="마감일 (선택)" />
+    <label class="due-wrap"><span class="due-label">마감</span>
+      <input class="add-due" type="date" bind:value={newDue} aria-label="마감일" title="마감일 (선택)" /></label>
     <button type="submit" disabled={!newText.trim()}>추가</button>
   </form>
 
@@ -229,6 +230,20 @@
   .filter {
     flex: 1;
   }
+  .due-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .due-wrap .add-due {
+    flex: 1;
+  }
+  .due-label {
+    display: none;
+    flex: none;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
   .add-due {
     color-scheme: light dark;
   }
@@ -313,5 +328,35 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+
+  /* Phone: the title bar already says 할일; the add row wraps under the text. */
+  @media (max-width: 640px) {
+    .tasks {
+      padding: 12px 12px 0;
+    }
+    h1 {
+      display: none;
+    }
+    .add {
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .add-text {
+      flex: 1 1 100%;
+    }
+    .due-wrap {
+      flex: 1;
+    }
+    .due-label {
+      display: inline;
+    }
+    .add button {
+      padding: 0 22px;
+    }
+    input:not([type="checkbox"]) {
+      font-size: 15px;
+      padding: 9px 10px;
+    }
   }
 </style>

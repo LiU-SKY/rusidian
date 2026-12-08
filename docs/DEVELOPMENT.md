@@ -34,7 +34,7 @@ npm run tauri build
 - 업데이트 파일에 서명하므로 로컬 빌드에도 서명 키가 필요합니다. 없으면 설치 파일까지 만든 뒤 서명 단계에서 멈춥니다.
   PowerShell: `$env:TAURI_SIGNING_PRIVATE_KEY = "$HOME\.tauri\rusidian-updater.key"; $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""`
 - 앱 아이콘은 `app-icon.svg`가 원본입니다. 고친 뒤 `npx tauri icon app-icon.svg`로 `src-tauri/icons`를 다시 만듭니다
-  (데스크톱만 쓰므로 생성되는 `android/`, `ios/` 폴더는 지워도 됩니다).
+  (생성되는 `android/` 아이콘은 `src-tauri/gen/android`에 옮겨 쓰고, `ios/` 폴더는 지워도 됩니다).
 - 설치 파일에 코드 서명은 하지 않았습니다. 처음 실행할 때 Windows SmartScreen이 "알 수 없는 게시자" 경고를 띄울 수 있습니다.
 - 설정·탭 구성·알림 기록은 사용자 폴더(`%APPDATA%\com.rusidian.app`, `%LOCALAPPDATA%\com.rusidian.app`)에 저장되고,
   vault 관련 설정(예산, 그래프 색 그룹 등)은 vault의 `.obsidian/` 안에 저장됩니다.
@@ -87,7 +87,8 @@ core/        rusidian-core: UI와 무관한 순수 Rust 로직 (Tauri 의존성 
   src/attachments.rs  붙여넣은·끌어다 놓은 파일: 첨부 폴더(Obsidian 설정), 안전한 이름, 삽입할 링크
   src/finance.rs      재무 기록 파서 + 줄 생성 (💸/💰 형식, 금액은 ×100 정수, 마이너스 = 환불·차감, 들여쓴 줄 = 정산)
   src/assets.rs       계좌 잔액 기록(🏦) 파서·줄 생성, 저축으로 볼 분류
-  src/fixed.rs        고정지출 목록, 그 달 결제 찾기, 매달 나간 결제로 후보 추천(숨긴 후보 제외), 결제일 알림
+  src/fixed.rs        고정지출·고정수입 목록, 그 달 결제 찾기, 매달 나간 결제로 후보 추천(숨긴 후보 제외), 결제일 알림
+  src/forecast.rs     앞으로 들어올·나갈 돈: 아직 기록이 없는 고정수입·지출, 카드(결제일·이용기간) 대금
   src/graph.rs        링크 그래프 (노트/첨부/미해결 노드, 중복 제거된 간선, 연결 수)
   src/date.rs         최소 날짜 계산 (외부 라이브러리 없음)
   src/everything.rs   Everything(voidtools) PC 전체 검색: SDK 없이 IPC(WM_COPYDATA, QUERY2) 직접 구현, 응답 파싱, vault 상대 경로
@@ -117,6 +118,7 @@ src-tauri/   Tauri 셸
                 + "vault-changed" 이벤트
                 + vault:// 프로토콜 (열린 vault의 파일을 읽기 전용으로 제공, 숨김 폴더 제외)
   src/phone_inbox.rs   휴대폰 알림 파일 확인·기록 명령 (처리한 알림은 앱 설정 폴더에 기억)
+  src/phone_local.rs   안드로이드: 폰이 직접 읽은 알림(Kotlin PhonePlugin)과 이어 주기 — docs/ANDROID.md
   src/file_history.rs  저장·삭제·옮기기 전에 이전 버전 남기기, 파일 복구 명령 (앱 데이터 폴더 history/)
 src/
   lib/api.ts             Rust 명령 타입 래퍼
@@ -205,6 +207,11 @@ GitHub Actions의 **CI**(`.github/workflows/ci.yml`)가 push와 PR마다 위 검
 - [x] vault별 창 — 창마다 vault, 새 창(Ctrl+Shift+N), 이미 열린 vault는 그 창으로
 - [x] 거래 내역 가져오기 — 은행·카드 CSV·엑셀(암호 포함)·농협 PDF, 열 맞추기, 입출구분·취소 줄, 중복 건너뛰기
 - [x] 휴대폰 알림 자동 기록 — MacroDroid + Syncthing 알림 파일, 30초마다 읽어 가계부에 `#자동` 기록
+- [x] 재무 예정 — 고정수입, 카드 대금(결제일·이용기간), 앞으로 들어올·나갈 돈
+- [x] 안드로이드 앱 — 같은 화면·core, 폰이 직접 금융 앱 알림 읽기(폰 안에만 저장), APK 빌드(Actions) — [ANDROID.md](ANDROID.md)
+- [ ] 안드로이드 홈 화면 위젯 — 오늘 남은 일정
+- [ ] 일정 등록 API — 외부 앱(워치 등)이 일정 넣기, 명세: [SCHEDULE_API.md](SCHEDULE_API.md)
+- [ ] 블루투스 PC 동기화 — 코드로 한 번 짝짓고, 가까이 오면 자동 동기화
 - [x] 여러 vault — 최근 vault 목록, 빠른 전환, vault별 탭·최근 파일
 - [x] 외부 캘린더 — ICS/webcal 구독, 반복·시간대 처리, 오프라인 캐시
 - [x] 북마크·링크 패널 — Obsidian 북마크 공유, 나가는 링크, 링크 없는 언급(→ 링크로), 단어·글자 수

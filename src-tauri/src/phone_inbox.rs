@@ -81,6 +81,8 @@ pub struct PhoneInfo {
     file_found: bool,
     /// What the phone's automation should append for each notification.
     template: &'static str,
+    /// On a phone: its own notification inbox (access, file, apps read).
+    local: Option<crate::phone_local::LocalStatus>,
 }
 
 #[tauri::command]
@@ -90,7 +92,8 @@ pub fn phone_get(app: AppHandle, state: State<AppState>, window: tauri::WebviewW
     let setup = load_settings(&app).phone.get(&key).cloned();
     let file_found = setup.as_ref().is_some_and(|s| !s.file.is_empty() && Path::new(&s.file).is_file());
     let log = load_states(&app).remove(&key).map(|s| s.log).unwrap_or_default();
-    Ok(PhoneInfo { setup, log, file_found, template: phone::MACRODROID_TEMPLATE })
+    let local = crate::phone_local::status(&app);
+    Ok(PhoneInfo { setup, log, file_found, template: phone::MACRODROID_TEMPLATE, local })
 }
 
 /// Save this vault's setup (`None` turns it off on this computer).

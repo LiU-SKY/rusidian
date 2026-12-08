@@ -80,7 +80,7 @@
   {#if tree.length}
     <FileTree nodes={tree} {selected} {ui} {actions} onmenu={openMenu} />
   {:else}
-    <p class="hint">빈 vault입니다. 오른쪽 클릭으로 노트나 폴더를 만드세요.</p>
+    <p class="hint">빈 vault입니다. 위쪽 버튼(또는 오른쪽 클릭)으로 노트나 폴더를 만드세요.</p>
   {/if}
 </div>
 

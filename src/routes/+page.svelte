@@ -20,6 +20,8 @@
   import PrintView from "$lib/PrintView.svelte";
   import TagPane from "$lib/TagPane.svelte";
   import WindowControls from "$lib/WindowControls.svelte";
+  import { mobile, onPhone } from "$lib/mobile.svelte";
+  import { pushState, replaceState } from "$app/navigation";
   import { DocStore, type Doc } from "$lib/docs.svelte";
   import { fuzzyMatch } from "$lib/fuzzy";
   import type { IconName } from "$lib/icons";
@@ -105,6 +107,40 @@
   const activeDoc = $derived(docFor(leaf));
   const isNote = $derived(currentPath?.toLowerCase().endsWith(".md") ?? false);
 
+  // `html.phone` lets dialogs in any component become bottom sheets with
+  // finger-sized controls (see the phone styles at the end).
+  $effect(() => {
+    document.documentElement.classList.toggle("phone", mobile.on);
+  });
+
+  // Android: paint the status and navigation bars like the app's own top bar
+  // and bottom tabs, with light or dark icons to match the theme picked here
+  // (which can differ from the phone's night mode). MainActivity provides
+  // `window.RusidianBars`.
+  $effect(() => {
+    const dark = settings.resolved === "dark";
+    if (!mobile.on) return;
+    const bars = (window as unknown as { RusidianBars?: { set(dark: boolean, top: number, bottom: number): void } })
+      .RusidianBars;
+    if (!bars) return;
+    /** The first opaque background from the element up, as a 0xAARRGGBB int. */
+    const colorOf = (sel: string) => {
+      for (let el = document.querySelector(sel); el; el = el.parentElement) {
+        const m = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g);
+        if (m && (m.length < 4 || Number(m[3]) > 0)) return (0xff << 24) | (+m[0] << 16) | (+m[1] << 8) | +m[2];
+      }
+      return dark ? 0xff1e1e1e | 0 : -1;
+    };
+    const frame = requestAnimationFrame(() => {
+      try {
+        bars.set(dark, colorOf(".pane-head"), colorOf(".bottom-nav"));
+      } catch {
+        // Older app build without the bridge method: leave the bars as they are.
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   // Load a doc for every tab showing a text file; drop docs no tab shows.
   $effect(() => {
     const paths = new Set(workspace.leaves().filter(isTextLeaf).map((l) => l.path!));
@@ -161,6 +197,13 @@
       // Tabs, recent files and open folders belong to each vault.
       const saved = readStored(WORKSPACE_KEY + info.root);
       if (!saved || !workspace.restore(saved, (p) => files.has(p))) workspace.reset();
+      // The phone opens on its home screen, one view at a time.
+      if (mobile.on) {
+        if (workspace.panes.length > 1) workspace.unsplit();
+        backStack = [];
+        workspace.leaf.kind = "today";
+        workspace.leaf.path = null;
+      }
       try {
         const list = JSON.parse(readStored(RECENT_KEY + info.root) ?? "[]");
         recent = Array.isArray(list) ? list.filter((p): p is string => typeof p === "string" && files.has(p)) : [];
@@ -465,7 +508,10 @@
    */
   async function openPath(path: string, newTab = false) {
     let target = workspace.leaf;
-    if (newTab || (target.kind !== "file" && target.kind !== "empty")) target = workspace.newTab();
+    if (mobile.on) {
+      remember();
+      drawerOpen = false;
+    } else if (newTab || (target.kind !== "file" && target.kind !== "empty")) target = workspace.newTab();
     else workspace.focus(workspace.pane);
     target.kind = "file";
     target.path = path;
@@ -474,13 +520,106 @@
     await tick();
   }
 
+  // ------------------------------------------------------------- phone
+  /** The sidebar slid over the content (phone layout). */
+  let drawerOpen = $state(false);
+  /** Where the phone's back button goes: earlier views and notes, newest last. */
+  let backStack: { kind: Leaf["kind"]; path: string | null; reading: boolean }[] = [];
+
+  /** Keep the shown view to come back to, and give the back button a step to take. */
+  function remember() {
+    const l = workspace.leaf;
+    if (l.kind === "empty") return;
+    backStack.push({ kind: l.kind, path: l.path, reading: l.reading });
+    if (backStack.length > 30) backStack.shift();
+    // Shallow routing: SvelteKit keeps the page, the back button pops this entry.
+    // Leaving the drawer or a dialog for a view: its entry becomes the view's.
+    if (overlayEntry) {
+      overlayEntry = false;
+      replaceState("", { rusidianBack: backStack.length });
+    } else pushState("", { rusidianBack: backStack.length });
+  }
+
+  // A dialog or the drawer gets its own history entry, pushed as it opens
+  // (still inside the tap). Pushing one back from inside popstate instead
+  // has no user activation, so the WebView skips over the entries around it
+  // and the next back leaves the app.
+  let overlayEntry = false;
+  let ignorePop = false;
+  const overlayShown = () => drawerOpen || !!document.querySelector('[aria-modal="true"]');
+
+  function syncOverlay() {
+    if (!mobile.on) return;
+    const open = overlayShown();
+    if (open && !overlayEntry) {
+      overlayEntry = true;
+      pushState("", { rusidianBack: backStack.length });
+    } else if (!open && overlayEntry) {
+      // Closed some other way (its button, Escape): drop the entry it had.
+      overlayEntry = false;
+      ignorePop = true;
+      history.back();
+    }
+  }
+
+  onMount(() => {
+    const watch = new MutationObserver(() => syncOverlay());
+    watch.observe(document.body, { childList: true, subtree: true, attributeFilter: ["aria-modal"] });
+    return () => watch.disconnect();
+  });
+
+  $effect(() => {
+    void drawerOpen;
+    untrack(syncOverlay);
+  });
+
+  function onPopState() {
+    if (!mobile.on) return;
+    if (ignorePop) {
+      ignorePop = false;
+      return;
+    }
+    // Back closes what is on top first (a dialog, the drawer).
+    if (overlayEntry) {
+      overlayEntry = false;
+      const modal = document.querySelector<HTMLElement>('[aria-modal="true"]');
+      if (modal) modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      drawerOpen = false;
+      return;
+    }
+    const prev = backStack.pop();
+    if (!prev) return;
+    const l = workspace.leaf;
+    l.kind = prev.kind;
+    l.path = prev.path;
+    l.reading = prev.reading;
+  }
+
+  /** The phone's top bar: the shown view or note. */
+  const mobileTitle = $derived(
+    workspace.leaf.kind === "today" ? (vault?.name ?? "Rusidian") : tabTitle(workspace.leaf),
+  );
+  const BOTTOM: { kind: "today" | "calendar" | "tasks" | "finance"; label: string; icon: IconName }[] = [
+    { kind: "today", label: "오늘", icon: "home" },
+    { kind: "calendar", label: "캘린더", icon: "calendar" },
+    { kind: "tasks", label: "할일", icon: "check-square" },
+    { kind: "finance", label: "재무", icon: "wallet" },
+  ];
+
   /** A view (calendar, tasks, …): focus its tab if one is open, else open one. */
   function showView(kind: ViewKind, opts: { local?: boolean } = {}) {
     if (!vault) return;
     const center = currentPath;
-    const found = workspace.find(kind);
+    const found = mobile.on ? null : workspace.find(kind);
     let target: Leaf;
-    if (found) {
+    if (mobile.on) {
+      // One view at a time: the shown one changes, and the back button returns.
+      if (workspace.leaf.kind !== kind) remember();
+      drawerOpen = false;
+      target = workspace.leaf;
+      target.path = null;
+      target.reading = false;
+    } else if (found) {
       workspace.focus(found.pane, found.index);
       target = found.pane.tabs[found.index];
     } else if (workspace.leaf.kind === "empty") {
@@ -748,6 +887,7 @@
     },
     attach: attachFiles,
     rename: (path, name) => renameItem(path, false, name),
+    show: (kind) => showView(kind),
   };
 
   /** Save pasted / dropped files next to a note (Obsidian's attachment folder). */
@@ -1232,7 +1372,8 @@
     // Look for a new version once, from the main window only (not in `npm run
     // tauri dev`, where it would install a release over the dev build).
     const updateTimer = setTimeout(async () => {
-      if (import.meta.env.DEV) return;
+      // The phone app is installed from an APK; the updater is for Windows.
+      if (import.meta.env.DEV || onPhone) return;
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       if (destroyed || getCurrentWindow().label !== "main") return;
       const u = await updates.check();
@@ -1262,6 +1403,7 @@
 
   // ------------------------------------------------------------- tab labels
   const VIEW_HEADS: Record<ViewKind, { label: string; icon: IconName }> = {
+    today: { label: "오늘", icon: "home" },
     tasks: { label: "할일", icon: "check-square" },
     calendar: { label: "캘린더", icon: "calendar" },
     finance: { label: "재무", icon: "wallet" },
@@ -1291,33 +1433,48 @@
   let backlinkCount = $state<number | null>(null);
   let outgoingCount = $state<number | null>(null);
   const viewActive = (kind: ViewKind) => leaf.kind === kind;
+  const SIDE_VIEWS = ["calendar", "tasks", "finance", "graph"] as const;
+  const sideViews = $derived(mobile.on ? [] : SIDE_VIEWS);
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onpopstate={onPopState} />
 
 <!-- No native title bar: the top row of each pane is the drag area and the
      window buttons sit at the right end of the rightmost top row. -->
-<div class="app" class:with-right={rightPanel}>
-  <WindowControls />
+<div class="app" class:with-right={rightPanel && !mobile.on} class:mobile={mobile.on} class:drawer-open={drawerOpen}>
+  {#if !mobile.on}<WindowControls />{/if}
+  {#if mobile.on && drawerOpen}
+    <div class="scrim" role="presentation" onclick={() => (drawerOpen = false)}></div>
+  {/if}
   <aside class="sidebar">
     <header class="sidebar-head top-row" data-drag>
+      {#if mobile.on}
+        <span class="vault-name">Rusidian</span>
+      {:else}
       <button class="vault-name" onclick={() => (palette = "vaults")}
         title="{vault ? `${vault.root}\n` : ""}vault 전환 (Ctrl+Shift+O)" aria-label="vault 전환">
         <span class="vault-label">{vault?.name ?? "Rusidian"}</span>
         <Icon name="chevron-down" size={13} />
       </button>
-      {#if vault}
-        <button class="icon" onclick={() => newNoteIn("")} title="새 노트 (Ctrl+N)" aria-label="새 노트"><Icon name="file-plus" size={17} /></button>
-        <button class="icon" onclick={() => newFolderIn("")} title="새 폴더" aria-label="새 폴더"><Icon name="folder-plus" size={17} /></button>
-        <button class="icon" onclick={reload} title="새로고침" aria-label="새로고침"><Icon name="refresh" size={17} /></button>
       {/if}
-      <button class="icon" onclick={() => pickVault()} title="Vault 열기" aria-label="Vault 열기"><Icon name="folder-open" size={17} /></button>
+      {#if vault && mobile.on}
+        <!-- A phone has one vault in the app's own storage: no folders to pick or switch. -->
+        <button class="new-note" onclick={() => { drawerOpen = false; newNoteIn(""); }}><Icon name="file-plus" size={20} /> 새 노트</button>
+      {:else}
+        {#if vault}
+          <button class="icon" onclick={() => newNoteIn("")} title="새 노트 (Ctrl+N)" aria-label="새 노트"><Icon name="file-plus" size={17} /></button>
+          <button class="icon" onclick={() => newFolderIn("")} title="새 폴더" aria-label="새 폴더"><Icon name="folder-plus" size={17} /></button>
+          <button class="icon" onclick={reload} title="새로고침" aria-label="새로고침"><Icon name="refresh" size={17} /></button>
+        {/if}
+        <button class="icon" onclick={() => pickVault()} title="Vault 열기" aria-label="Vault 열기"><Icon name="folder-open" size={17} /></button>
+      {/if}
     </header>
 
     {#if vault}
       <nav class="views" aria-label="보기" use:slider={{ selector: ".active" }}>
         <button onclick={openTodayNote} title="오늘 데일리 노트 (없으면 만들기)"><Icon name="note-pen" /> 오늘의 노트</button>
-        {#each ["calendar", "tasks", "finance", "graph"] as const as kind (kind)}
+        <!-- On a phone the bottom bar has these views, and the graph needs a big screen. -->
+        {#each sideViews as kind (kind)}
           <button class:active={viewActive(kind)} aria-current={viewActive(kind) ? "page" : undefined}
             onclick={() => showView(kind)}><Icon name={VIEW_HEADS[kind].icon} /> {VIEW_HEADS[kind].label}</button>
         {/each}
@@ -1350,6 +1507,10 @@
       </div>
     {/if}
     <footer class="sidebar-foot">
+      {#if mobile.on}
+        <!-- No keyboard palettes and no Git sync (a phone has no git) here. -->
+        <button class="foot-settings" onclick={() => { drawerOpen = false; showSettings = true; }}><Icon name="sliders" size={20} /> 설정</button>
+      {:else}
       <button class="icon" onclick={() => (showSettings = true)} title="설정 (Ctrl+,)" aria-label="설정"><Icon name="sliders" size={17} /></button>
       <button class="icon" onclick={() => (palette = "commands")} title="명령 팔레트 (Ctrl+P)" aria-label="명령 팔레트"><Icon name="command" size={17} /></button>
       {#if vault}
@@ -1371,6 +1532,7 @@
           <button class="sync-error" onclick={() => (showSync = true)} title={syncStatus.text}>동기화 실패</button>
         {/if}
       {/if}
+      {/if}
     </footer>
   </aside>
 
@@ -1382,7 +1544,15 @@
       <section class="pane" class:focused={pi === workspace.activePane && workspace.panes.length > 1}
         onpointerdowncapture={() => (workspace.activePane = pi)} aria-label="창 {pi + 1}">
         <header class="pane-head top-row" data-drag>
-          {#if vault}
+          {#if vault && mobile.on}
+            <button class="icon bar-btn" onclick={() => (drawerOpen = true)} aria-label="메뉴 (파일·검색·북마크)"><Icon name="menu" size={22} /></button>
+            <h1 class="bar-title">{mobileTitle}</h1>
+            {#if shownIsNote}
+              <button class="icon bar-btn" class:on={shown.reading} aria-pressed={shown.reading} onclick={() => toggleReading(shown)}
+                aria-label={shown.reading ? "편집하기" : "읽기 보기"}><Icon name={shown.reading ? "pencil" : "book-open"} size={20} /></button>
+            {/if}
+            <button class="icon bar-btn" onclick={() => (palette = "switcher")} aria-label="노트 찾기"><Icon name="search" size={20} /></button>
+          {:else if vault}
             <div class="tabbar" role="tablist" aria-label="탭">
               {#each pane.tabs as t, ti (t.id)}
                 {@const tDoc = docFor(t)}
@@ -1435,6 +1605,22 @@
         {/key}
       </section>
     {/each}
+
+    {#if mobile.on && vault}
+      <nav class="bottom-nav" aria-label="주요 화면">
+        {#each BOTTOM as b (b.kind)}
+          {@const on = workspace.leaf.kind === b.kind}
+          <button class:on aria-current={on ? "page" : undefined} onclick={() => showView(b.kind)}>
+            <Icon name={b.icon} size={22} />
+            <span>{b.label}</span>
+          </button>
+        {/each}
+        <button class:on={drawerOpen} onclick={() => (drawerOpen = true)}>
+          <Icon name="file" size={22} />
+          <span>노트</span>
+        </button>
+      </nav>
+    {/if}
 
     <div class="toasts" aria-live="polite">
       {#if error}
@@ -2051,5 +2237,234 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+  }
+
+  /* ---------------------------------------------------------------- phone
+     One view at a time: the sidebar becomes a drawer over the content, the
+     tab bar a title bar, and the main views sit in a bar at the bottom. */
+  .app.mobile {
+    --top-h: 52px;
+    --bottom-h: 64px;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: env(safe-area-inset-top);
+    box-sizing: border-box;
+  }
+  .app.mobile .sidebar {
+    position: fixed;
+    z-index: 50;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(320px, 86vw);
+    padding-top: env(safe-area-inset-top);
+    box-sizing: border-box;
+    transform: translateX(-102%);
+    transition: transform 0.22s ease-out;
+    box-shadow: 0 0 32px rgb(0 0 0 / 0.18);
+  }
+  .app.mobile.drawer-open .sidebar {
+    transform: none;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgb(0 0 0 / 0.32);
+    animation: view-in 0.2s ease-out backwards;
+  }
+  .app.mobile .rightbar {
+    display: none;
+  }
+  .app.mobile .main {
+    display: flex;
+    flex-direction: column;
+  }
+  .app.mobile .pane {
+    flex: 1;
+    min-height: 0;
+  }
+  .app.mobile .pane-head,
+  .app.mobile .pane:last-of-type .pane-head {
+    gap: 2px;
+    padding: 0 6px;
+    background: var(--bg);
+  }
+  .bar-btn {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+  }
+  .bar-btn.on {
+    color: var(--accent);
+  }
+  /* A touch leaves :hover stuck on the last tapped button; show the press only. */
+  @media (hover: none) {
+    .bar-btn:hover {
+      background: none;
+    }
+    .bar-btn:active {
+      background: var(--hover);
+    }
+  }
+  .bar-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0 4px;
+    font-size: 17px;
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bottom-nav {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    height: var(--bottom-h);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    background: var(--bg-side);
+  }
+  .bottom-nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-nav button.on {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  /* Bigger touch targets in the drawer. */
+  .app.mobile .sidebar :global(button) {
+    min-height: 36px;
+  }
+  .app.mobile .toasts {
+    bottom: calc(var(--bottom-h) + 12px);
+  }
+
+  /* Drawer: the app name, one big "new note" button, finger-sized rows. */
+  .app.mobile .sidebar-head {
+    min-height: 64px;
+    padding: 0 12px 0 20px;
+  }
+  .app.mobile .vault-name {
+    margin: 0;
+    padding: 0;
+    font-size: 19px;
+    font-weight: 800;
+  }
+  .new-note,
+  .foot-settings {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--accent-bg);
+    color: var(--accent);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .foot-settings {
+    flex: 1;
+    justify-content: flex-start;
+    min-height: 52px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: none;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .app.mobile .sidebar :global(button) {
+    min-height: 44px;
+  }
+  .app.mobile .views {
+    padding: 8px 10px 4px;
+  }
+  .app.mobile .views button {
+    min-height: 52px;
+    gap: 14px;
+    padding: 0 12px;
+    border-radius: 12px;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .app.mobile .tabs button {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  .app.mobile .sidebar :global(.row) {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .app.mobile .sidebar-foot {
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  }
+  .app.mobile .bottom-nav button {
+    font-size: 12px;
+  }
+
+  /* Dialogs in every component slide up from the bottom on a phone, with
+     controls big enough for a finger and text that doesn't zoom the page. */
+  :global(html.phone .backdrop) {
+    align-items: flex-end;
+    justify-content: stretch;
+    padding: 0;
+  }
+  :global(html.phone .backdrop > .dialog) {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 16px);
+    margin: 0;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+    box-sizing: border-box;
+    animation: phone-sheet 0.22s ease-out;
+  }
+  @keyframes -global-phone-sheet {
+    from {
+      transform: translateY(30%);
+      opacity: 0.5;
+    }
+  }
+  :global(html.phone .dialog :where(button)) {
+    min-height: 44px;
+  }
+  :global(html.phone .dialog button.close),
+  :global(html.phone .dialog button[aria-label="닫기"]) {
+    min-width: 44px;
+  }
+  :global(html.phone :where(.dialog, .main) :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select)) {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  /* Icon-only buttons (edit pencils, row menus, close) get a finger-sized box. */
+  :global(html.phone :where(.dialog, .main) button:has(> svg.icon:only-child)) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    align-items: center;
+  }
+  :global(html.phone :where(.dialog, .main) :where(input[type="checkbox"]:not(.switch))) {
+    width: 22px;
+    height: 22px;
   }
 </style>

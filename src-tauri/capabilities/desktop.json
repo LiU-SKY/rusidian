@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Self-updates, desktop only (the Android app is updated by installing a new APK)",
+  "platforms": [
+    "windows",
+    "linux",
+    "macOS"
+  ],
+  "windows": [
+    "main",
+    "vault-*"
+  ],
+  "permissions": [
+    "updater:default"
+  ]
+}
