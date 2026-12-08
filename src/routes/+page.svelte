@@ -503,8 +503,14 @@
   }
 
   function onPopState() {
-    if (drawerOpen) {
+    if (!mobile.on) return;
+    // Back closes what is on top first (a dialog, the drawer). The history
+    // entry it used is put back, so the next back still goes to the view before.
+    const modal = document.querySelector<HTMLElement>('[aria-modal="true"]');
+    if (modal || drawerOpen) {
+      if (modal) modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       drawerOpen = false;
+      if (backStack.length) pushState("", { rusidianBack: backStack.length });
       return;
     }
     const prev = backStack.pop();
