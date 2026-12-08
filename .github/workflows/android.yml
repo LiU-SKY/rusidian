@@ -74,10 +74,12 @@ jobs:
             echo "keyPassword=$PASSWORD"
           } > keystore.properties
 
+      # The runner's NDK is in a shell variable (not in the `env` context).
       - name: tauri android build
-        env:
-          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: npx tauri android build --apk --target aarch64
+        run: |
+          export NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
+          echo "NDK_HOME=$NDK_HOME"
+          npx tauri android build --apk --target aarch64
 
       - uses: actions/upload-artifact@v4
         with:
