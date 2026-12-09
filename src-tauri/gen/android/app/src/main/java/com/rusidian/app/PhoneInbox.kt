@@ -10,9 +10,10 @@ import java.util.Locale
 /**
  * The phone's own notification inbox: bank, card and pay notifications of the
  * apps the user picked, appended to one file in the app's private storage in
- * the same format the desktop app reads from MacroDroid
- * (`@@ yyyy-MM-dd HH:mm | 앱 | 제목` and the text below it). Nothing leaves the
- * phone from here; the Rust side reads the file and writes the money records.
+ * the `@@` record format of `core/src/phone.rs` (`@@ yyyy-MM-dd HH:mm | 앱 | 제목`
+ * and the text below it). A phone paired with a PC hands new records to it at
+ * each Bluetooth sync ([BtSync]); otherwise the Rust side reads the file and
+ * writes the money records. Nothing goes over the internet.
  */
 object PhoneInbox {
     private const val PREFS = "rusidian_phone"

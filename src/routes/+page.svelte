@@ -16,7 +16,7 @@
   import SettingsDialog from "$lib/SettingsDialog.svelte";
   import SyncDialog from "$lib/SyncDialog.svelte";
   import BluetoothDialog from "$lib/BluetoothDialog.svelte";
-  import { btPhoneStatus, btPhoneSync } from "$lib/api";
+  import { btPhoneStatus, btPhoneSync, onBtSync } from "$lib/api";
   import FileRecovery from "$lib/FileRecovery.svelte";
   import ConflictDialog from "$lib/ConflictDialog.svelte";
   import PrintView from "$lib/PrintView.svelte";
@@ -405,8 +405,10 @@
     };
   });
 
-  // Phone notifications (set up in the finance view): the inbox file is
-  // checked every 30 s and when the window comes back to the front.
+  // Phone notifications, on a phone not paired with a PC: its own inbox is
+  // checked every 30 s and when the app comes back to the front. (A paired
+  // phone hands them to the PC, which writes the records at each Bluetooth
+  // sync; the PC's window hears of it below.)
   const PHONE_POLL_MS = 30_000;
   let phoneBusy = false;
   let phoneError: string | null = null;
@@ -433,7 +435,7 @@
     }
   }
   $effect(() => {
-    if (!vault) return;
+    if (!vault || !onPhone) return;
     untrack(checkPhone);
     const id = setInterval(checkPhone, PHONE_POLL_MS);
     const onFocus = () => checkPhone();
@@ -441,6 +443,20 @@
     return () => {
       clearInterval(id);
       window.removeEventListener("focus", onFocus);
+    };
+  });
+
+  // On the PC: a phone synced over Bluetooth (files changed on disk reach
+  // the window through the folder watcher).
+  $effect(() => {
+    if (onPhone) return;
+    const unlisten = onBtSync((e) => {
+      if (!e || !vault) return;
+      if (e.recorded) flash(`${e.name}: 휴대폰 알림 ${e.recorded}건을 가계부에 적었습니다.`);
+      else if (!e.ok) flash(`${e.name} 동기화 실패: ${e.text}`);
+    });
+    return () => {
+      unlisten.then((u) => u());
     };
   });
 

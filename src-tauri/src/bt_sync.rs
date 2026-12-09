@@ -10,7 +10,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use rusidian_core::btsync::engine::{self, Hooks};
-use rusidian_core::btsync::{auth, proto::Summary};
+use rusidian_core::btsync::auth;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -139,6 +139,7 @@ mod server {
     use rusidian_core::btsync::proto::Mode;
     use rusidian_core::btsync::rfcomm::{self, Listener, Stream};
     use rusidian_core::btsync::session::{self, Me, Remote, BAD_PROOF};
+    use rusidian_core::btsync::proto::Summary;
     use std::sync::atomic::Ordering;
 
     pub const SUPPORTED: bool = true;
@@ -276,20 +277,24 @@ mod server {
             Ok(summary) => (true, summary.describe()),
             Err(e) => (false, e.clone()),
         };
+        let recorded = result.as_ref().map(|s| s.recorded).unwrap_or(0);
         let _ = update_store(app, |st| {
             if let Some(p) = st.phones.iter_mut().find(|p| p.phone == acc.device) {
                 p.name = acc.name.clone();
                 p.last_sync = Some(now_ms());
-                p.last_result = Some(text);
+                p.last_result = Some(text.clone());
                 p.last_ok = ok;
             }
         });
-        let _ = app.emit(EVENT, ());
+        let _ = app.emit(EVENT, serde_json::json!({ "name": acc.name, "ok": ok, "text": text, "recorded": recorded }));
     }
 
+    /// One session after the handshake: the phone's setup, a first sync
+    /// (so the phone's own notes are here), the phone's new notifications
+    /// written into the vault, a second sync bringing those records back.
     fn sync_vault(app: &AppHandle, phone: &str, vault: &Path, s: &mut Stream) -> Result<Summary, String> {
         let state = app.state::<crate::AppState>();
-        let mut remote = Remote(s);
+        let mut remote = Remote::new(s);
         if !vault.is_dir() {
             let msg = "PC에서 이 휴대폰과 짝지은 vault 폴더를 찾을 수 없습니다.".to_string();
             remote.fail(&msg);
@@ -303,22 +308,67 @@ mod server {
                 return Err(msg);
             }
         }
-        let file = state_file(app, phone)?;
-        let mut st = engine::State::load(&file);
-        let folders = rusidian_core::sync::load_shared(vault).folders;
-        let result = engine::run(vault, &folders, &mut st, &mut remote, &PcHooks, &rfcomm::local_stamp());
-        let saved = st.save(&file);
+        let result = session(app, phone, vault, &mut remote);
         if let Ok(mut busy) = state.syncing.lock() {
             busy.remove(vault);
         }
         match result {
             Ok(summary) => {
-                saved?;
                 remote.bye(&summary)?;
                 Ok(summary)
             }
             Err(e) => {
                 remote.fail(&e);
+                Err(e)
+            }
+        }
+    }
+
+    fn session(app: &AppHandle, phone: &str, vault: &Path, remote: &mut Remote<'_, Stream>) -> Result<Summary, String> {
+        let index = vault_index(app, vault)?;
+        remote.setup(money_names(app, vault, &index))?;
+
+        let file = state_file(app, phone)?;
+        let stamp = rfcomm::local_stamp();
+        let mut summary = sync_once(app, vault, &index, &file, remote, &stamp)?;
+
+        let records = remote.inbox()?;
+        crate::phone_inbox::receive(app, vault, &records)?;
+        remote.inbox_ok()?;
+        let today = rusidian_core::date::Date::parse(&stamp[..10]).ok_or("날짜를 알 수 없습니다.")?;
+        let written = crate::phone_inbox::process(app, vault, &index, today)?;
+        summary.recorded = written.added as u32;
+        if written.added > 0 {
+            let more = sync_once(app, vault, &index, &file, remote, &stamp)?;
+            summary.sent += more.sent;
+            summary.received += more.received;
+            summary.deleted_here += more.deleted_here;
+            summary.deleted_there += more.deleted_there;
+            summary.conflicts.extend(more.conflicts);
+        }
+        Ok(summary)
+    }
+
+    fn sync_once(
+        app: &AppHandle,
+        vault: &Path,
+        index: &std::sync::RwLock<rusidian_core::index::VaultIndex>,
+        file: &Path,
+        remote: &mut Remote<'_, Stream>,
+        stamp: &str,
+    ) -> Result<Summary, String> {
+        let mut st = engine::State::load(file);
+        let scope = phone_scope(app, vault, index);
+        match engine::run(vault, &scope, &mut st, remote, &PcHooks, stamp) {
+            Ok(summary) => {
+                st.save(file)?;
+                Ok(summary)
+            }
+            Err(e) => {
+                // Keep the old base (see `engine::run`), but not the hashing work.
+                let mut old = engine::State::load(file);
+                old.cache = st.cache;
+                let _ = old.save(file);
                 Err(e)
             }
         }
@@ -336,6 +386,53 @@ mod server {
     }
 
     pub fn start<R: Runtime>(_: &AppHandle<R>) {}
+}
+
+/// The open window's index of `vault`, or a fresh one.
+fn vault_index<R: Runtime>(app: &AppHandle<R>, vault: &Path) -> Result<std::sync::Arc<std::sync::RwLock<rusidian_core::index::VaultIndex>>, String> {
+    let state = app.state::<crate::AppState>();
+    if let Ok(vaults) = state.vaults.lock() {
+        if let Some(open) = vaults.values().find(|v| v.root == vault) {
+            return Ok(open.index.clone());
+        }
+    }
+    let index = rusidian_core::index::VaultIndex::build(vault).map_err(|e| format!("vault 색인을 만들 수 없습니다: {e}"))?;
+    Ok(std::sync::Arc::new(std::sync::RwLock::new(index)))
+}
+
+/// What goes to the phone: Git sync's folders, plus everything the money
+/// views need — the notes holding money and balance records, the folder
+/// phone notifications are written to, and the daily notes folder.
+fn phone_scope(app: &AppHandle, vault: &Path, index: &std::sync::RwLock<rusidian_core::index::VaultIndex>) -> engine::Scope {
+    let mut folders = rusidian_core::sync::load_shared(vault).folders;
+    let note = rusidian_core::phone::note_for(&crate::phone_inbox::note_pattern(app, vault), "2026-01-01");
+    if let Some((dir, _)) = note.rsplit_once('/') {
+        folders.push(dir.to_string());
+    }
+    let daily = rusidian_core::daily::load_config(vault);
+    if !daily.folder.trim().is_empty() {
+        folders.push(daily.folder.trim().to_string());
+    }
+    let mut files: Vec<String> = crate::all_finance(vault, index).into_iter().map(|e| e.path).collect();
+    let matcher = daily.matcher();
+    files.extend(crate::read_index(index).balances(matcher.as_ref()).into_iter().map(|b| b.path));
+    engine::Scope::new(&folders, files)
+}
+
+/// Banks, cards and pay apps this computer knows of, for the phone to pick
+/// the apps whose notifications it reads.
+fn money_names(app: &AppHandle, vault: &Path, index: &std::sync::RwLock<rusidian_core::index::VaultIndex>) -> Vec<String> {
+    let mut names = crate::phone_inbox::logged_apps(app, vault);
+    for card in rusidian_core::forecast::load_cards(vault) {
+        names.push(card.name);
+        names.push(card.keyword.trim_matches(['[', ']']).to_string());
+    }
+    let matcher = rusidian_core::daily::load_config(vault).matcher();
+    names.extend(crate::read_index(index).balances(matcher.as_ref()).into_iter().map(|b| b.account));
+    names.retain(|n| n.trim().chars().count() >= 2);
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Start the server at launch when a phone is paired already.
@@ -497,6 +594,15 @@ mod phone {
 }
 
 pub use phone::init as plugin;
+
+/// This phone is paired with a computer (which then writes the records of
+/// its notifications).
+pub fn phone_paired<R: Runtime>(app: &AppHandle<R>) -> bool {
+    phone::call(app, "status", serde_json::json!({}))
+        .ok()
+        .and_then(|v| v.get("paired").and_then(|p| p.as_bool()))
+        .unwrap_or(false)
+}
 
 /// The phone screen's requests to the Kotlin side: `status`, `devices`,
 /// `permission`, `pair` (address, code), `sync`, `unpair`, `setAuto` (on).

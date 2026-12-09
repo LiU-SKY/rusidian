@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import {
     phoneGet, phoneLocalApps, phoneLocalOpenAccess, phoneLocalSetApps, phoneProcess, phoneReset, phoneSet,
     type PhoneInfo, type PhoneLocalApp, type PhoneLogItem, type PhoneSetup,
@@ -36,7 +34,6 @@
   let error = $state<string | null>(null);
   let status = $state<string | null>(null);
   let busy = $state(false);
-  let copied = $state(false);
   let dialog: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -116,15 +113,6 @@
     },
   });
 
-  async function pickFile() {
-    const picked = await openDialog({
-      multiple: false,
-      title: "휴대폰이 알림을 적는 파일 고르기",
-      filters: [{ name: "텍스트 파일", extensions: ["txt", "log", "md"] }],
-    });
-    if (typeof picked === "string") file = picked;
-  }
-
   async function save(close: boolean) {
     error = null;
     try {
@@ -177,17 +165,6 @@
     }
   }
 
-  async function copyTemplate() {
-    if (!info) return;
-    try {
-      await navigator.clipboard.writeText(info.template);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    } catch {
-      error = "복사할 수 없습니다. 아래 글을 직접 선택해 복사하세요.";
-    }
-  }
-
   function onkeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -195,6 +172,9 @@
     }
     e.stopPropagation();
   }
+
+  /** A paired phone leaves the records to the PC; the phone needs its inbox file. */
+  const noLocalRun = $derived(!!info?.paired || (!!info?.local && !file.trim()));
 
   const LABEL: Record<PhoneLogItem["status"], string> = {
     added: "기록함",
@@ -213,13 +193,19 @@
     </header>
 
     <div class="body">
-      {#if info?.local}
+      {#if info?.local && info.paired}
+        <p class="help lead">
+          은행·카드·페이 알림을 모아 두었다가 PC와 블루투스로 동기화할 때 PC로 보냅니다. PC가 가계부에 적고, 그 기록이 다시 이 휴대폰으로 옵니다.
+          인터넷을 거치지 않습니다.
+        </p>
+      {:else if info?.local}
         <p class="help lead">
           은행·카드·페이 알림을 가계부에 적습니다. 알림은 이 휴대폰 안에만 저장돼요.
         </p>
       {:else}
       <p class="help lead">
-        휴대폰에서 동기화되어 오는 알림 파일을 30초마다 읽어 가계부에 적습니다. 알림은 외부 서버에 저장되지 않습니다.
+        블루투스로 연결한 휴대폰(Rusidian 앱)이 동기화할 때 보낸 은행·카드·페이 알림을 가계부에 적습니다.
+        휴대폰 연결은 왼쪽 아래 블루투스 아이콘에서 합니다. 알림은 인터넷을 거치지 않습니다.
       </p>
       {/if}
       {#if error}<p class="warn" role="alert">{error}</p>{/if}
@@ -253,18 +239,6 @@
               </ul>
             {/if}
           </div>
-        {:else}
-        <label class="field">알림 파일 (휴대폰에서 동기화되어 오는 파일)
-          <span class="pick">
-            <input class="mono" bind:value={file} placeholder="C:\Users\…\Sync\가계부 알림.txt" spellcheck="false" />
-            <button onclick={pickFile}>고르기</button>
-          </span>
-        </label>
-        {#if info?.setup?.file && info.setup.file === file.trim()}
-          <p class={["help", { bad: !info.file_found }]}>
-            {info.file_found ? "파일을 찾았습니다." : "아직 파일이 없습니다. 휴대폰에서 알림이 한 번 적히고 동기화되면 생깁니다."}
-          </p>
-        {/if}
         {/if}
         <label class="field">기록할 노트
           <input class="mono" bind:value={note} placeholder="가계부/YYYY-MM" spellcheck="false" />
@@ -285,37 +259,11 @@
         <p class="help">나눠 낸 밥값은 식비에서 빠집니다.</p>
       </section>
 
-      {#if !info?.local}
-      <details>
-        <summary>휴대폰 준비하기 (안드로이드)</summary>
-        <ol class="steps">
-          <li><b>Syncthing</b>을 컴퓨터와 휴대폰에 설치합니다 (휴대폰은 Play 스토어의 <i>Syncthing-Fork</i>).
-            <button class="link" onclick={() => openUrl("https://syncthing.net/downloads/")}>내려받기</button>
-            휴대폰에 빈 폴더(예: <code>Rusidian</code>)를 만들어 컴퓨터와 공유하세요. 계정 없이 두 기기끼리 암호화해서 주고받고, LTE에서도 됩니다.
-            이 폴더에는 알림 파일만 두세요.</li>
-          <li><b>MacroDroid</b>에서 매크로를 만듭니다.
-            <ul>
-              <li>트리거: <i>알림 → 알림 수신</i>, 앱은 NH콕뱅크(또는 NH스마트뱅킹)·토스·카카오페이처럼 돈 알림이 오는 앱</li>
-              <li>동작: <i>파일 → 파일에 쓰기</i>, 위 폴더의 <code>가계부 알림.txt</code>, <b>추가(덧붙이기)</b>, 쓸 내용은 아래 글</li>
-            </ul>
-            <div class="template">
-              <pre>{info?.template ?? ""}</pre>
-              <button onclick={copyTemplate}>{copied ? "복사됨" : "복사"}</button>
-            </div>
-            <p class="help">대괄호 이름이 MacroDroid 버전에 따라 다르면, 글 입력란의 <i>…(매직 텍스트)</i> 버튼에서 같은 뜻(연·월·일·시·분, 앱 이름, 알림 제목, 알림 내용)을 골라 넣으세요.
-              첫 줄은 <code>@@</code>로 시작해야 합니다.</p>
-          </li>
-          <li>휴대폰 설정에서 MacroDroid에 <b>알림 접근</b>을 허용하고, MacroDroid와 Syncthing을 <b>배터리 최적화에서 빼</b> 두세요.</li>
-          <li>컴퓨터의 Syncthing 폴더에 생긴 <code>가계부 알림.txt</code>를 위에서 고르고 저장합니다. 컴퓨터가 꺼져 있던 동안의 알림은 다음에 켤 때 한꺼번에 적힙니다.</li>
-        </ol>
-      </details>
-      {/if}
-
       <section class="log">
         <div class="log-head">
           <h3>최근 알림</h3>
-          <button onclick={checkNow} disabled={busy || !file.trim()}>{busy ? "읽는 중…" : "지금 확인"}</button>
-          <button class="link" onclick={readAgain} disabled={busy || !file.trim()}
+          <button onclick={checkNow} disabled={busy || noLocalRun}>{busy ? "읽는 중…" : "지금 확인"}</button>
+          <button class="link" onclick={readAgain} disabled={busy || noLocalRun}
             title="처리한 알림 목록을 지우고 파일 전체를 다시 읽습니다. 이미 적힌 기록은 '이미 있음'으로 건너뜁니다.">처음부터 다시 읽기</button>
         </div>
         {#if info?.log.length}
@@ -467,14 +415,6 @@
   .field.narrow input {
     width: 160px;
   }
-  .pick {
-    display: flex;
-    gap: 6px;
-  }
-  .pick input {
-    flex: 1;
-    min-width: 0;
-  }
   input:not([type="checkbox"]) {
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -525,46 +465,6 @@
     background: var(--code-bg);
     padding: 0 3px;
     border-radius: 3px;
-  }
-  details {
-    padding: 10px 0;
-    border-bottom: 1px solid var(--border);
-    font-size: 13px;
-  }
-  summary {
-    cursor: pointer;
-    font-weight: 600;
-  }
-  .steps {
-    margin: 8px 0 0;
-    padding-left: 20px;
-    line-height: 1.7;
-  }
-  .steps li + li {
-    margin-top: 6px;
-  }
-  .steps ul {
-    margin: 2px 0;
-    padding-left: 18px;
-  }
-  .template {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 6px 0;
-  }
-  .template pre {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--code-bg);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    white-space: pre-wrap;
-    word-break: break-all;
-    user-select: text;
   }
   .log-head {
     display: flex;
@@ -654,9 +554,7 @@
     opacity: 0.5;
     cursor: default;
   }
-  section button:not(.link),
-  .template button,
-  .pick button {
+  section button:not(.link) {
     border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--bg);

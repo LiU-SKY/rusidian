@@ -20,6 +20,8 @@ yaml-rust2 = "0.13.0"
 sha2 = "0.11"
 hmac = "0.13"
 getrandom = "0.3"
+# Bluetooth sync: file contents and lists travel zlib-compressed.
+flate2 = "1"
 
 # Everything search (everything.rs): its window-message IPC.
 [target.'cfg(windows)'.dependencies]

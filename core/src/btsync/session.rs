@@ -77,12 +77,24 @@ impl Accepted {
     }
 }
 
-/// The phone at the other end of the connection.
-pub struct Remote<'a, S: Read + Write>(pub &'a mut S);
+/// Puts sent before waiting for the phone's answers: Bluetooth round trips
+/// are slow (tens of milliseconds), many small notes are common.
+const WINDOW: usize = 16;
 
-impl<S: Read + Write> Remote<'_, S> {
+/// The phone at the other end of the connection.
+pub struct Remote<'a, S: Read + Write> {
+    s: &'a mut S,
+    /// Puts not answered yet.
+    pending: usize,
+}
+
+impl<'a, S: Read + Write> Remote<'a, S> {
+    pub fn new(s: &'a mut S) -> Self {
+        Remote { s, pending: 0 }
+    }
+
     fn reply(&mut self) -> Result<Msg, String> {
-        match proto::recv::<Msg>(self.0)? {
+        match proto::recv::<Msg>(self.s)? {
             Msg::Error { msg } => Err(format!("휴대폰: {msg}")),
             m => Ok(m),
         }
@@ -95,42 +107,89 @@ impl<S: Read + Write> Remote<'_, S> {
         }
     }
 
+    fn drain(&mut self) -> Result<(), String> {
+        while self.pending > 0 {
+            self.pending -= 1;
+            self.done()?;
+        }
+        Ok(())
+    }
+
+    /// Tell the phone what to set up by itself.
+    pub fn setup(&mut self, apps: Vec<String>) -> Result<(), String> {
+        proto::send(self.s, &Msg::Setup { apps })?;
+        self.done()
+    }
+
+    /// The phone's notifications not handed over yet (`@@` records, maybe
+    /// empty). Call [`Remote::inbox_ok`] once they are stored.
+    pub fn inbox(&mut self) -> Result<Vec<u8>, String> {
+        proto::send(self.s, &Msg::Inbox)?;
+        match self.reply()? {
+            Msg::Data { p, z } if p == "inbox" => proto::unpack(proto::recv_bytes(self.s)?, z),
+            other => Err(format!("예상하지 못한 메시지: {other:?}")),
+        }
+    }
+
+    pub fn inbox_ok(&mut self) -> Result<(), String> {
+        proto::send(self.s, &Msg::InboxOk)?;
+        self.done()
+    }
+
     pub fn bye(&mut self, summary: &Summary) -> Result<(), String> {
-        proto::send(self.0, &Msg::Bye { summary: summary.clone() })
+        self.drain()?;
+        proto::send(self.s, &Msg::Bye { summary: summary.clone() })
     }
 
     /// Tell the phone why the sync stopped.
     pub fn fail(&mut self, msg: &str) {
-        let _ = proto::send(self.0, &Msg::Error { msg: msg.to_string() });
+        let _ = proto::send(self.s, &Msg::Error { msg: msg.to_string() });
     }
 }
 
 impl<S: Read + Write> Peer for Remote<'_, S> {
     fn list(&mut self) -> Result<Vec<Entry>, String> {
-        proto::send(self.0, &Msg::List)?;
+        self.drain()?;
+        proto::send(self.s, &Msg::List)?;
         match self.reply()? {
-            Msg::Files { files } => Ok(files),
+            Msg::Files { files, z: false } => Ok(files),
+            Msg::Files { z: true, .. } => {
+                let json = proto::unpack(proto::recv_bytes(self.s)?, true)?;
+                serde_json::from_slice(&json).map_err(|e| format!("파일 목록을 읽을 수 없습니다: {e}"))
+            }
             other => Err(format!("예상하지 못한 메시지: {other:?}")),
         }
     }
 
     fn get(&mut self, path: &str) -> Result<Vec<u8>, String> {
-        proto::send(self.0, &Msg::Get { p: path.into() })?;
+        self.drain()?;
+        proto::send(self.s, &Msg::Get { p: path.into() })?;
         match self.reply()? {
-            Msg::Data { p } if p == path => proto::recv_bytes(self.0),
+            Msg::Data { p, z } if p == path => proto::unpack(proto::recv_bytes(self.s)?, z),
             other => Err(format!("예상하지 못한 메시지: {other:?}")),
         }
     }
 
     fn put(&mut self, path: &str, data: &[u8]) -> Result<(), String> {
-        proto::send(self.0, &Msg::Put { p: path.into() })?;
-        proto::send_bytes(self.0, data)?;
-        self.done()
+        let (bytes, z) = proto::pack(data);
+        proto::send(self.s, &Msg::Put { p: path.into(), z })?;
+        proto::send_bytes(self.s, &bytes)?;
+        self.pending += 1;
+        if self.pending >= WINDOW {
+            self.pending -= 1;
+            self.done()?;
+        }
+        Ok(())
     }
 
     fn del(&mut self, path: &str) -> Result<(), String> {
-        proto::send(self.0, &Msg::Del { p: path.into() })?;
+        self.drain()?;
+        proto::send(self.s, &Msg::Del { p: path.into() })?;
         self.done()
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        self.drain()
     }
 }
 
@@ -160,16 +219,43 @@ mod tests {
             m => return Err(format!("{m:?}")),
         };
         let mut files = engine::tests::DirPeer(dir.to_path_buf());
+        let mut inbox_sent = false;
         loop {
             match proto::recv::<Msg>(&mut s)? {
-                Msg::List => proto::send(&mut s, &Msg::Files { files: files.list()? })?,
-                Msg::Get { p } => {
-                    let data = files.get(&p)?;
-                    proto::send(&mut s, &Msg::Data { p })?;
-                    proto::send_bytes(&mut s, &data)?;
+                Msg::Setup { apps } => {
+                    std::fs::write(dir.join("setup.txt"), apps.join(",")).unwrap();
+                    proto::send(&mut s, &Msg::Done)?;
                 }
-                Msg::Put { p } => {
-                    let data = proto::recv_bytes(&mut s)?;
+                Msg::Inbox => {
+                    let text = std::fs::read(dir.join("inbox.txt")).unwrap_or_default();
+                    let (bytes, z) = proto::pack(&text);
+                    proto::send(&mut s, &Msg::Data { p: "inbox".into(), z })?;
+                    proto::send_bytes(&mut s, &bytes)?;
+                    inbox_sent = true;
+                }
+                Msg::InboxOk => {
+                    assert!(inbox_sent);
+                    std::fs::remove_file(dir.join("inbox.txt")).ok();
+                    proto::send(&mut s, &Msg::Done)?;
+                }
+                Msg::List => {
+                    // The compressed form, as the phone sends it.
+                    let json = serde_json::to_vec(&files.list()?).unwrap();
+                    let (bytes, z) = proto::pack(&json);
+                    if z {
+                        proto::send(&mut s, &Msg::Files { files: vec![], z: true })?;
+                        proto::send_bytes(&mut s, &bytes)?;
+                    } else {
+                        proto::send(&mut s, &Msg::Files { files: files.list()?, z: false })?;
+                    }
+                }
+                Msg::Get { p } => {
+                    let (bytes, z) = proto::pack(&files.get(&p)?);
+                    proto::send(&mut s, &Msg::Data { p, z })?;
+                    proto::send_bytes(&mut s, &bytes)?;
+                }
+                Msg::Put { p, z } => {
+                    let data = proto::unpack(proto::recv_bytes(&mut s)?, z)?;
                     files.put(&p, &data)?;
                     proto::send(&mut s, &Msg::Done)?;
                 }
@@ -193,7 +279,12 @@ mod tests {
         let (pc, phone) = (dir.path().join("pc"), dir.path().join("phone"));
         engine::tests::write(&pc, "Daily/a.md", "from pc");
         engine::tests::write(&phone, "Daily/b.md", "from phone");
-        let folders = vec!["Daily".to_string()];
+        // Many notes: more puts than the window, some compressible.
+        for i in 0..40 {
+            engine::tests::write(&pc, &format!("Daily/n{i:02}.md"), &"- 💸 12,000 점심 #식비\n".repeat(i * 10));
+        }
+        engine::tests::write(&phone, "inbox.txt", "@@ 2026-12-09 12:00 | 토스 | 토스뱅크\n8,300원 결제\n");
+        let scope = engine::Scope::folders(&["Daily".to_string()]);
 
         let (mut server, client) = UnixStream::pair().unwrap();
         let phone_dir = phone.clone();
@@ -207,14 +298,21 @@ mod tests {
         let secret = auth::random_hex(32).unwrap();
         acc.confirm(&mut server, Some(secret.clone()), "vault").unwrap();
         let mut state = State::default();
-        let mut remote = Remote(&mut server);
-        let summary = engine::run(&pc, &folders, &mut state, &mut remote, &NoHooks, "s").unwrap();
+        let mut remote = Remote::new(&mut server);
+        remote.setup(vec!["신한카드".into(), "토스".into()]).unwrap();
+        let inbox = remote.inbox().unwrap();
+        assert!(String::from_utf8(inbox).unwrap().contains("8,300원"));
+        remote.inbox_ok().unwrap();
+        let summary = engine::run(&pc, &scope, &mut state, &mut remote, &NoHooks, "s").unwrap();
         remote.bye(&summary).unwrap();
         let (got_secret, phone_summary) = t.join().unwrap().unwrap();
         assert_eq!(got_secret, Some(secret.clone()));
         assert_eq!(phone_summary, summary);
-        assert_eq!((summary.sent, summary.received), (1, 1));
+        assert_eq!((summary.sent, summary.received), (41, 1));
         assert_eq!(engine::tests::read(&phone, "Daily/a.md").unwrap(), "from pc");
+        assert_eq!(engine::tests::read(&phone, "Daily/n39.md").unwrap(), "- 💸 12,000 점심 #식비\n".repeat(390));
+        assert_eq!(engine::tests::read(&phone, "setup.txt").unwrap(), "신한카드,토스");
+        assert!(engine::tests::read(&phone, "inbox.txt").is_none());
         assert_eq!(engine::tests::read(&pc, "Daily/b.md").unwrap(), "from phone");
 
         // A later sync proves the secret instead of the code.
@@ -224,7 +322,7 @@ mod tests {
         let t = std::thread::spawn(move || fake_phone(client, Mode::Sync, k2, &phone));
         let acc = accept(&mut server, &me(), &mut |_, _| Ok(key.clone())).unwrap();
         acc.confirm(&mut server, None, "vault").unwrap();
-        Remote(&mut server).bye(&Summary::default()).unwrap();
+        Remote::new(&mut server).bye(&Summary::default()).unwrap();
         assert_eq!(t.join().unwrap().unwrap().0, None);
     }
 

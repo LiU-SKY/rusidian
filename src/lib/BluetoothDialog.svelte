@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import {
     btPcCancel, btPcPair, btPcStatus, btPcUnpair, btPhoneDevices, btPhonePair, btPhonePermission, btPhoneSetAuto,
-    btPhoneStatus, btPhoneSync, btPhoneUnpair, onBtSync, setSyncFolders,
+    btPhoneStatus, btPhoneSync, btPhoneUnpair, onBtSync, phoneLocalOpenAccess, setSyncFolders,
     type BtDevice, type BtPcStatus, type BtPhoneStatus, type TreeNode,
   } from "./api";
   import Icon from "./Icon.svelte";
@@ -185,7 +185,10 @@
   onMount(() => {
     if (onPhone) {
       refreshPhone();
-      return;
+      // Back from the system's notification access screen.
+      const onShow = () => { if (!document.hidden) refreshPhone(); };
+      document.addEventListener("visibilitychange", onShow);
+      return () => document.removeEventListener("visibilitychange", onShow);
     }
     refreshPc();
     // The code's countdown, and what the server thread reports.
@@ -287,7 +290,11 @@
             {/if}
             <p class="help">
               먼저 Windows 설정의 <b>Bluetooth 및 장치</b>에서 휴대폰과 PC를 한 번 페어링해 두세요. 그 뒤로는 휴대폰이 가까이 오면
-              (15분마다, 또는 둘이 블루투스로 연결될 때) 알아서 동기화합니다. 인터넷을 거치지 않습니다.
+              (15분마다, 둘이 블루투스로 연결될 때, 휴대폰에 은행·카드 알림이 올 때) 알아서 동기화합니다. 인터넷을 거치지 않습니다.
+            </p>
+            <p class="help">
+              처음 연결하면 설정과 재무 노트(가계부·자산·고정지출 기록과 데일리 노트)를 먼저 보내고, 휴대폰은 알림을 읽을 은행·카드 앱을 스스로 고릅니다.
+              휴대폰에 온 은행·카드 알림은 동기화 때 이 PC로 와서 가계부에 적힙니다.
             </p>
           </section>
 
@@ -322,6 +329,22 @@
             <button class="primary" disabled={working || phone.busy} onclick={() => run(btPhoneSync)}>
               {working || phone.busy ? "동기화 중…" : "지금 동기화"}
             </button>
+          </section>
+          <section>
+            <h3>휴대폰 준비</h3>
+            <ul class="setup">
+              <li class="done">PC와 연결 · 재무 노트와 설정 받기</li>
+              <li class={phone.apps_picked ? "done" : "todo"}>
+                {#if phone.apps_picked}알림 읽을 앱 {phone.apps_picked}개{phone.setup_apps ? `: ${phone.setup_apps}` : ""}
+                {:else}알림 읽을 앱: 재무 → 휴대폰 알림에서 고르세요{/if}
+              </li>
+              <li class={phone.notification_access ? "done" : "todo"}>
+                {#if phone.notification_access}알림 접근 허용됨
+                {:else}알림 접근 허용 <button class="small" onclick={() => phoneLocalOpenAccess().catch((e) => (error = String(e)))}>설정 열기</button>{/if}
+              </li>
+              <li class={phone.auto ? "done" : "todo"}>자동 동기화</li>
+            </ul>
+            <p class="help">은행·카드 알림은 모아 두었다가 PC와 동기화할 때 PC로 보냅니다. PC가 가계부에 적고 그 기록이 이 휴대폰으로 돌아옵니다.</p>
           </section>
           <section>
             <label class="item"><input type="checkbox" checked={phone.auto} onchange={(e) => setAuto(e.currentTarget.checked)} />
@@ -492,6 +515,24 @@
     background: var(--code-bg);
     padding: 0 3px;
     border-radius: 3px;
+  }
+  .setup {
+    list-style: none;
+    margin: 0 0 6px;
+    padding: 0;
+    line-height: 2;
+  }
+  .setup li::before {
+    display: inline-block;
+    width: 22px;
+  }
+  .setup li.done::before {
+    content: "✓";
+    color: #3aa55d;
+  }
+  .setup li.todo::before {
+    content: "○";
+    color: var(--text-faint);
   }
   .steps {
     margin: 0 0 10px;

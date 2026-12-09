@@ -28,13 +28,17 @@ import javax.crypto.spec.SecretKeySpec
  * `core/src/btsync` (same frames, messages and proofs — see `proto.rs`).
  *
  * The phone connects to the PC's RFCOMM service and, after the handshake,
- * does what the PC asks: list its files, send one, store one, delete one
- * (into the vault's `.trash`). The PC decides what to sync. Runs without the
- * app's window too (from [BtSyncJob]), so it is plain Kotlin on files.
+ * does what the PC asks: set itself up (pick the money apps whose
+ * notifications are read), hand over its new notifications (the PC writes
+ * the records and sends them back), list its files, send one, store one,
+ * delete one (into the vault's `.trash`). The PC decides what to sync. Runs
+ * without the app's window too (from [BtSyncJob]), so it is plain Kotlin on
+ * files. File contents and the file list travel zlib-compressed (`z`).
  */
 object BtSync {
     val SERVICE: UUID = UUID.fromString("8d3f2a61-4b7e-4c59-9a1e-52757369646e")
-    private const val VERSION = 1
+    private const val VERSION = 2
+    private const val BUFFER = 64 * 1024
     private const val MAX_FRAME = 64 shl 20
     private const val PREFS = "rusidian_bt"
 
@@ -66,7 +70,7 @@ object BtSync {
     fun unpair(context: Context) {
         prefs(context).edit()
             .remove("pc_address").remove("pc_name").remove("pc_id").remove("secret").remove("vault_name")
-            .remove("last_sync").remove("last_result").remove("last_ok")
+            .remove("last_sync").remove("last_result").remove("last_ok").remove("inbox_offset").remove("setup_apps")
             .apply()
         BtSyncJob.cancel(context)
     }
@@ -94,6 +98,9 @@ object BtSync {
         if (p.contains("last_sync")) o.put("last_sync", p.getLong("last_sync", 0))
         o.put("last_result", p.getString("last_result", null))
         o.put("last_ok", p.getBoolean("last_ok", true))
+        o.put("setup_apps", p.getString("setup_apps", null))
+        o.put("notification_access", FinanceNotificationListener.enabled(context))
+        o.put("apps_picked", PhoneInbox.packages(context).size)
         return o
     }
 
@@ -168,8 +175,8 @@ object BtSync {
         val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(SERVICE)
         socket.use { s ->
             s.connect()
-            val input = DataInputStream(BufferedInputStream(s.inputStream))
-            val output = DataOutputStream(BufferedOutputStream(s.outputStream))
+            val input = DataInputStream(BufferedInputStream(s.inputStream, BUFFER))
+            val output = DataOutputStream(BufferedOutputStream(s.outputStream, BUFFER))
             val nonce = hex(randomBytes(16))
             send(output, JSONObject()
                 .put("t", "hello").put("v", VERSION).put("device", deviceId(context))
@@ -202,18 +209,44 @@ object BtSync {
         val root = vault(context)
         root.mkdirs()
         val files = Files(context, root)
+        var inboxEnd = -1L
         while (true) {
             val msg = recv(input)
             when (msg.getString("t")) {
-                "list" -> send(output, JSONObject().put("t", "files").put("files", files.list()))
+                "setup" -> {
+                    val names = msg.optJSONArray("apps") ?: JSONArray()
+                    applySetup(context, (0 until names.length()).map { names.getString(it) })
+                    send(output, JSONObject().put("t", "done"))
+                }
+                "inbox" -> {
+                    val (records, end) = pendingInbox(context)
+                    inboxEnd = end
+                    val (bytes, z) = pack(records)
+                    send(output, JSONObject().put("t", "data").put("p", "inbox").put("z", z))
+                    sendBytes(output, bytes)
+                }
+                "inbox_ok" -> {
+                    // Stored on the PC: hand over only newer ones next time.
+                    if (inboxEnd >= 0) prefs(context).edit().putLong("inbox_offset", inboxEnd).apply()
+                    send(output, JSONObject().put("t", "done"))
+                }
+                "list" -> {
+                    val (bytes, z) = pack(files.list().toString().toByteArray(Charsets.UTF_8))
+                    if (z) {
+                        send(output, JSONObject().put("t", "files").put("z", true))
+                        sendBytes(output, bytes)
+                    } else {
+                        send(output, JSONObject().put("t", "files").put("files", JSONArray(String(bytes, Charsets.UTF_8))))
+                    }
+                }
                 "get" -> {
                     val path = msg.getString("p")
-                    val data = files.file(path).readBytes()
-                    send(output, JSONObject().put("t", "data").put("p", path))
-                    sendBytes(output, data)
+                    val (bytes, z) = pack(files.file(path).readBytes())
+                    send(output, JSONObject().put("t", "data").put("p", path).put("z", z))
+                    sendBytes(output, bytes)
                 }
                 "put" -> {
-                    val data = recvBytes(input)
+                    val data = unpack(recvBytes(input), msg.optBoolean("z"))
                     files.write(msg.getString("p"), data)
                     send(output, JSONObject().put("t", "done"))
                 }
@@ -235,6 +268,8 @@ object BtSync {
     /** Same wording as `Summary::describe` on the PC. */
     private fun describe(s: JSONObject): String {
         val parts = mutableListOf<String>()
+        val recorded = s.optInt("recorded")
+        if (recorded > 0) parts.add("알림 ${recorded}건 가계부에 기록")
         val received = s.optInt("received")
         val sent = s.optInt("sent")
         val deleted = s.optInt("deleted_here") + s.optInt("deleted_there")
@@ -244,6 +279,100 @@ object BtSync {
         if (deleted > 0) parts.add("${deleted}개 삭제")
         if (conflicts > 0) parts.add("충돌 사본 ${conflicts}개")
         return if (parts.isEmpty()) "바뀐 파일 없음" else parts.joinToString(", ")
+    }
+
+    // ------------------------------------------------------ setup, inbox
+
+    /**
+     * Pick the money apps whose notifications are read, from the names of
+     * banks, cards and pay apps the PC knows (its records, cards, accounts).
+     * Only when the user has picked none yet: their own choice stays.
+     */
+    private fun applySetup(context: Context, names: List<String>) {
+        if (PhoneInbox.packages(context).isNotEmpty()) return
+        val pm = context.packageManager
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != context.packageName }
+            .distinctBy { it.first }
+        fun norm(s: String) = s.lowercase().replace(Regex("[\\s\\[\\]()·.,]"), "")
+        val keys = names.map(::norm).filter { it.length >= 2 }
+        var picked = apps.filter { (_, label) ->
+            val l = norm(label)
+            l.length >= 2 && keys.any { k -> l.contains(k) || k.contains(l) }
+        }
+        if (picked.isEmpty()) {
+            // Nothing known yet: the usual bank, card and pay apps.
+            val words = listOf("은행", "뱅크", "뱅킹", "카드", "토스", "페이")
+            picked = apps.filter { (_, label) -> words.any { label.contains(it) } && !label.contains("페이스") }
+        }
+        if (picked.isEmpty()) return
+        PhoneInbox.setPackages(context, picked.map { it.first })
+        prefs(context).edit().putString("setup_apps", picked.joinToString(", ") { it.second }).apply()
+    }
+
+    /** Notification records not handed to the PC yet, and where they end. */
+    private fun pendingInbox(context: Context): Pair<ByteArray, Long> = synchronized(PhoneInbox) {
+        val file = PhoneInbox.file(context)
+        val old = File(file.parentFile, "inbox.old.txt")
+        var offset = prefs(context).getLong("inbox_offset", 0)
+        val end = if (file.exists()) file.length() else 0L
+        val out = java.io.ByteArrayOutputStream()
+        if (offset > end) {
+            // The file started over since: first the rest of the old one.
+            if (old.exists() && old.length() > offset) out.write(readRange(old, offset, old.length()))
+            offset = 0
+        }
+        if (end > offset) out.write(readRange(file, offset, end))
+        out.toByteArray() to end
+    }
+
+    private fun readRange(f: File, from: Long, to: Long): ByteArray {
+        java.io.RandomAccessFile(f, "r").use { r ->
+            val buf = ByteArray((to - from).coerceAtMost(MAX_FRAME.toLong()).toInt())
+            r.seek(from)
+            r.readFully(buf)
+            return buf
+        }
+    }
+
+    // ------------------------------------------------------- compression
+
+    /** zlib, when it saves something worth it (as `proto::pack` on the PC). */
+    private fun pack(data: ByteArray): Pair<ByteArray, Boolean> {
+        if (data.size < 256) return data to false
+        val d = java.util.zip.Deflater(6)
+        d.setInput(data)
+        d.finish()
+        val out = java.io.ByteArrayOutputStream(data.size / 2)
+        val buf = ByteArray(BUFFER)
+        while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+        d.end()
+        val z = out.toByteArray()
+        return if (z.size < data.size - data.size / 10) z to true else data to false
+    }
+
+    private fun unpack(data: ByteArray, z: Boolean): ByteArray {
+        if (!z) return data
+        val inf = java.util.zip.Inflater()
+        inf.setInput(data)
+        val out = java.io.ByteArrayOutputStream(data.size * 3)
+        val buf = ByteArray(BUFFER)
+        try {
+            while (!inf.finished()) {
+                val n = inf.inflate(buf)
+                if (n == 0 && (inf.needsInput() || inf.needsDictionary())) throw Failure("받은 데이터가 손상되었습니다.")
+                out.write(buf, 0, n)
+                if (out.size() > MAX_FRAME) throw Failure("받은 데이터가 너무 큽니다.")
+            }
+        } catch (e: java.util.zip.DataFormatException) {
+            throw Failure("받은 데이터가 손상되었습니다.")
+        } finally {
+            inf.end()
+        }
+        return out.toByteArray()
     }
 
     // ------------------------------------------------------------ files
