@@ -15,6 +15,8 @@
   import Search from "$lib/Search.svelte";
   import SettingsDialog from "$lib/SettingsDialog.svelte";
   import SyncDialog from "$lib/SyncDialog.svelte";
+  import BluetoothDialog from "$lib/BluetoothDialog.svelte";
+  import { btPhoneStatus, btPhoneSync } from "$lib/api";
   import FileRecovery from "$lib/FileRecovery.svelte";
   import ConflictDialog from "$lib/ConflictDialog.svelte";
   import PrintView from "$lib/PrintView.svelte";
@@ -233,6 +235,7 @@
   let syncRunning = $state(false);
   let syncStatus = $state<{ ok: boolean; text: string } | null>(null);
   let showSync = $state(false);
+  let showBt = $state(false);
   /** File recovery is open, starting at this note (null: the newest change). */
   let recovery = $state<{ start: string | null } | null>(null);
   /** Sync-conflict merging is open, starting at this copy. */
@@ -367,6 +370,39 @@
     if (!minutes) return;
     const id = setInterval(() => runSync(true), minutes * 60_000);
     return () => clearInterval(id);
+  });
+
+  // Bluetooth sync with the PC, on the phone: while the app is open, every
+  // few minutes and when it comes back to the front (in the background the
+  // phone's own job does it every 15 minutes).
+  const BT_POLL_MS = 3 * 60_000;
+  let btBusy = false;
+  async function phoneBtSync() {
+    if (!onPhone || !vault || btBusy || document.hidden) return;
+    btBusy = true;
+    try {
+      const st = await btPhoneStatus();
+      if (!st.paired || !st.auto || st.busy || !st.enabled) return;
+      await flushSave(); // the PC's version may replace an open note
+      const r = await btPhoneSync();
+      const s = r.summary;
+      if (s.sent || s.deleted_there || s.conflicts.length) await reload();
+    } catch {
+      // Out of reach: the dialog shows the last result.
+    } finally {
+      btBusy = false;
+    }
+  }
+  $effect(() => {
+    if (!onPhone || !vault) return;
+    untrack(phoneBtSync);
+    const id = setInterval(phoneBtSync, BT_POLL_MS);
+    const onShow = () => { if (!document.hidden) phoneBtSync(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   });
 
   // Phone notifications (set up in the finance view): the inbox file is
@@ -1252,6 +1288,7 @@
     { id: "sync-now", label: "지금 동기화", icon: "sync", when: () => !!vault && !!syncInfo?.config, run: () => runSync() },
     { id: "conflicts", label: "동기화 충돌 합치기", icon: "sync", when: hasVault, run: () => (conflicts = { start: null }) },
     { id: "sync-settings", label: "Git 동기화 설정", icon: "sync", when: hasVault, run: () => (showSync = true) },
+    { id: "bt-sync", label: onPhone ? "PC와 블루투스 동기화" : "휴대폰 블루투스 동기화", icon: "bluetooth", when: hasVault, run: () => (showBt = true) },
     { id: "bookmark", obsidian: "bookmarks:bookmark-current-view", label: "현재 노트 북마크 추가/빼기", icon: "bookmark", when: () => !!currentPath, run: () => { if (currentPath) toggleBookmarkOf(currentPath); } },
     { id: "bookmarks", obsidian: "bookmarks:open", label: "북마크 보기", icon: "bookmark", when: hasVault, run: () => (sideTab = "bookmarks") },
     { id: "outgoing", obsidian: "outgoing-links:open", label: "나가는 링크 보기", icon: "arrow-up-right", when: hasVault, run: () => { showRight = true; rightTab = "outgoing"; } },
@@ -1510,6 +1547,9 @@
       {#if mobile.on}
         <!-- No keyboard palettes and no Git sync (a phone has no git) here. -->
         <button class="foot-settings" onclick={() => { drawerOpen = false; showSettings = true; }}><Icon name="sliders" size={20} /> 설정</button>
+        {#if vault && onPhone}
+          <button class="foot-settings" onclick={() => { drawerOpen = false; showBt = true; }}><Icon name="bluetooth" size={20} /> PC 동기화</button>
+        {/if}
       {:else}
       <button class="icon" onclick={() => (showSettings = true)} title="설정 (Ctrl+,)" aria-label="설정"><Icon name="sliders" size={17} /></button>
       <button class="icon" onclick={() => (palette = "commands")} title="명령 팔레트 (Ctrl+P)" aria-label="명령 팔레트"><Icon name="command" size={17} /></button>
@@ -1528,6 +1568,7 @@
             <span class={["sync-dot", syncStatus.ok ? "ok" : "bad"]} aria-hidden="true"></span>
           {/if}
         </button>
+        <button class="icon" onclick={() => (showBt = true)} title="휴대폰 블루투스 동기화" aria-label="휴대폰 블루투스 동기화"><Icon name="bluetooth" size={17} /></button>
         {#if syncStatus && !syncStatus.ok}
           <button class="sync-error" onclick={() => (showSync = true)} title={syncStatus.text}>동기화 실패</button>
         {/if}
@@ -1704,6 +1745,10 @@
 {#if recovery && vault}
   <FileRecovery start={recovery.start} beforewrite={flushSave} onclose={() => (recovery = null)}
     onrestored={(path) => handleVaultChanged([path])} />
+{/if}
+{#if showBt && vault}
+  <BluetoothDialog tree={vault.tree} folders={syncInfo?.folders ?? []} onclose={() => (showBt = false)}
+    onfolders={loadSyncInfo} beforesync={flushSave} onsynced={reload} />
 {/if}
 {#if showSync && vault && syncInfo}
   <SyncDialog info={syncInfo} tree={vault.tree} status={syncStatus?.text ?? null} running={syncRunning}

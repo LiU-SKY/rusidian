@@ -211,7 +211,7 @@ GitHub Actions의 **CI**(`.github/workflows/ci.yml`)가 push와 PR마다 위 검
 - [x] 안드로이드 앱 — 같은 화면·core, 폰이 직접 금융 앱 알림 읽기(폰 안에만 저장), APK 빌드(Actions) — [ANDROID.md](ANDROID.md)
 - [ ] 안드로이드 홈 화면 위젯 — 오늘 남은 일정
 - [ ] 일정 등록 API — 외부 앱(워치 등)이 일정 넣기, 명세: [SCHEDULE_API.md](SCHEDULE_API.md)
-- [ ] 블루투스 PC 동기화 — 코드로 한 번 짝짓고, 가까이 오면 자동 동기화
+- [x] 블루투스 PC 동기화 — 코드로 한 번 짝짓고, 가까이 오면 자동 동기화 — [BLUETOOTH_SYNC.md](BLUETOOTH_SYNC.md)
 - [x] 여러 vault — 최근 vault 목록, 빠른 전환, vault별 탭·최근 파일
 - [x] 외부 캘린더 — ICS/webcal 구독, 반복·시간대 처리, 오프라인 캐시
 - [x] 북마크·링크 패널 — Obsidian 북마크 공유, 나가는 링크, 링크 없는 언급(→ 링크로), 단어·글자 수

@@ -48,6 +48,11 @@ pub fn save_text(root: &Path, rel: &str, content: &str) -> Result<(), String> {
     vault::write_text(root, rel, content)
 }
 
+/// A file is about to be replaced by another device's version (sync).
+pub fn before_overwrite(root: &Path, rel: &str) {
+    keep_disk(root, rel, true);
+}
+
 /// A file or folder is about to be deleted: keep every note in it.
 pub fn before_delete(root: &Path, rel: &str) {
     let Ok(full) = vault::resolve(root, rel) else { return };

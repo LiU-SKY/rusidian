@@ -33,6 +33,7 @@ pub mod recent;
 pub mod recur;
 pub mod statement;
 pub mod sync;
+pub mod btsync;
 pub mod tags;
 pub mod templates;
 pub mod tasks;

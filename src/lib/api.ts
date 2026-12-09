@@ -950,3 +950,77 @@ export interface Hotkey {
 export const getHotkeys = () => invoke<Record<string, Hotkey[]>>("get_hotkeys");
 /** Give command `id` these keys (null: back to its defaults). */
 export const setHotkey = (id: string, keys: Hotkey[] | null) => invoke<void>("set_hotkey", { id, keys });
+
+// ------------------------------------------------- Bluetooth sync (PC ↔ phone)
+
+/** A phone paired with this computer. */
+export interface BtPhone {
+  phone: string;
+  name: string;
+  /** The vault folder it syncs with. */
+  vault: string;
+  paired_at: number;
+  last_sync: number | null;
+  last_result: string | null;
+  last_ok: boolean;
+}
+
+export interface BtPcStatus {
+  /** This computer can serve phones (Windows only). */
+  supported: boolean;
+  radio: boolean;
+  listening: boolean;
+  error: string | null;
+  phones: BtPhone[];
+  /** The one-time pairing code on show, if any. */
+  code: { code: string; seconds_left: number; tries_left: number; vault: string } | null;
+}
+
+export const btPcStatus = () => invoke<BtPcStatus>("bt_pc_status");
+/** Show a new pairing code for this window's vault. */
+export const btPcPair = () => invoke<void>("bt_pc_pair");
+export const btPcCancel = () => invoke<void>("bt_pc_cancel");
+export const btPcUnpair = (phone: string) => invoke<void>("bt_pc_unpair", { phone });
+/** Which note folders sync (shared by Git and Bluetooth sync). */
+export const setSyncFolders = (folders: string[]) => invoke<void>("set_sync_folders", { folders });
+/** A phone paired, synced, or the Bluetooth server changed. */
+export const onBtSync = (cb: () => void): Promise<UnlistenFn> => listen("bt-sync", () => cb());
+
+export interface BtPhoneStatus {
+  supported: boolean;
+  /** Android 12+: the Bluetooth permission is granted. */
+  permission: boolean;
+  enabled: boolean;
+  paired: boolean;
+  pc_name: string | null;
+  pc_address: string | null;
+  vault_name: string | null;
+  /** Sync in the background (every 15 minutes, and when connected). */
+  auto: boolean;
+  busy: boolean;
+  last_sync?: number;
+  last_result: string | null;
+  last_ok: boolean;
+}
+
+export interface BtDevice {
+  address: string;
+  name: string;
+  /** Looks like a computer by its Bluetooth class. */
+  computer: boolean;
+}
+
+export interface BtSyncResult {
+  text: string;
+  summary: { sent: number; received: number; deleted_here: number; deleted_there: number; conflicts: string[] };
+}
+
+export const btPhoneStatus = () => invoke<BtPhoneStatus>("bt_phone", { cmd: "status" });
+export const btPhoneDevices = async () =>
+  (await invoke<{ devices: BtDevice[] }>("bt_phone", { cmd: "devices" })).devices;
+export const btPhonePermission = () => invoke<void>("bt_phone", { cmd: "permission" });
+export const btPhonePair = (address: string, code: string) =>
+  invoke<BtSyncResult>("bt_phone", { cmd: "pair", args: { address, code } });
+export const btPhoneSync = () => invoke<BtSyncResult>("bt_phone", { cmd: "sync" });
+export const btPhoneUnpair = () => invoke<void>("bt_phone", { cmd: "unpair" });
+export const btPhoneSetAuto = (on: boolean) => invoke<void>("bt_phone", { cmd: "setAuto", args: { on } });
