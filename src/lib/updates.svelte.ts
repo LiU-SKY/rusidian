@@ -83,24 +83,54 @@ class Updates {
     }
   }
 
-  /** Download, save every window's notes, install and restart. */
+  /** The new version is downloaded and waits for `install` (desktop). */
+  ready = $state(false);
+
+  /**
+   * Desktop: download the new version in the background, so `install` only
+   * has to restart. Downloads once; true when it is ready.
+   */
+  async download(): Promise<boolean> {
+    const u = this.update;
+    if (onPhone || !u) return false;
+    if (this.ready) return true;
+    if (this.downloading) return this.downloading;
+    this.progress = null;
+    this.downloading = (async () => {
+      try {
+        let total = 0;
+        let done = 0;
+        await u.download((ev) => {
+          if (ev.event === "Started") total = ev.data.contentLength ?? 0;
+          else if (ev.event === "Progress") {
+            done += ev.data.chunkLength;
+            this.progress = total ? Math.min(1, done / total) : null;
+          }
+        });
+        this.ready = true;
+      } catch (e) {
+        this.error = String(e);
+      }
+      this.downloading = null;
+      return this.ready;
+    })();
+    return this.downloading;
+  }
+  private downloading: Promise<boolean> | null = null;
+
+  /**
+   * Download (if not yet), save every window's notes, install and restart.
+   * On Windows the installer runs without a window (`installMode: quiet`)
+   * and starts the new version itself.
+   */
   async install() {
     if (onPhone) return this.installPhone();
     const u = this.update;
     if (!u || this.status === "installing") return;
     this.status = "installing";
-    this.progress = null;
     this.error = null;
     try {
-      let total = 0;
-      let done = 0;
-      await u.download((ev) => {
-        if (ev.event === "Started") total = ev.data.contentLength ?? 0;
-        else if (ev.event === "Progress") {
-          done += ev.data.chunkLength;
-          this.progress = total ? Math.min(1, done / total) : null;
-        }
-      });
+      if (!(await this.download())) throw new Error(this.error ?? "download failed");
       // Saved after the download, so what was typed meanwhile is kept too.
       await flushEveryWindow();
       await u.install();

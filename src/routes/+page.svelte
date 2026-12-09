@@ -1455,12 +1455,14 @@
       if (destroyed || getCurrentWindow().label !== "main") return;
       const v = await updates.check();
       if (!v || destroyed) return;
-      notice = `새 버전 ${v}이 나왔습니다 (지금 ${updates.version || updates.update?.currentVersion}).`;
+      // Like a game patch: fetched quietly, applied with one restart.
+      if (!(await updates.download()) || destroyed) return;
+      notice = `새 버전 ${v} 준비됨`;
       noticeAction = {
         notice,
-        label: "설치하고 다시 시작",
+        label: "다시 시작",
         run: async () => {
-          notice = "새 버전을 내려받는 중입니다…";
+          notice = "업데이트하는 중…";
           await updates.install();
           // Still here: it failed (on success the app restarts).
           if (updates.error) notice = `업데이트하지 못했습니다: ${updates.error}`;
