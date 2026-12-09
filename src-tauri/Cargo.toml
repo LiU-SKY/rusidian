@@ -1,6 +1,6 @@
 [package]
 name = "rusidian"
-version = "0.5.0"
+version = "0.6.0"
 description = "Lightweight, Obsidian-vault-compatible notes app"
 license = "MIT"
 authors = ["LiU-SKY"]
