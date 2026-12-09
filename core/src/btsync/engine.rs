@@ -244,9 +244,14 @@ pub fn run(
     hooks: &dyn Hooks,
     stamp: &str,
 ) -> Result<Summary, String> {
+    let listed = peer.list()?;
+    // Money notes the phone made (a daily note with a record typed on the
+    // phone, say) travel too, wherever they are.
+    let mut scope = scope.clone();
+    scope.files.extend(listed.iter().filter(|e| e.m && e.p.ends_with(".md")).map(|e| e.p.clone()));
+    let scope = &scope;
     let local = local_files(root, scope, &mut state.cache);
-    let remote: BTreeMap<String, String> = peer
-        .list()?
+    let remote: BTreeMap<String, String> = listed
         .into_iter()
         .filter(|e| scope.allows(&e.p) && e.s <= LARGE_BYTES)
         .map(|e| (e.p, e.h))
@@ -356,7 +361,8 @@ pub(crate) mod tests {
                         }
                     } else {
                         let data = fs::read(e.path()).unwrap();
-                        out.push(Entry { p: path, s: data.len() as u64, h: sha256_hex(&data) });
+                        let m = ["💸", "💰", "🏦"].iter().any(|k| String::from_utf8_lossy(&data).contains(k));
+                        out.push(Entry { p: path, s: data.len() as u64, h: sha256_hex(&data), m });
                     }
                 }
             }
@@ -425,6 +431,30 @@ pub(crate) mod tests {
         run(&pc, &scope, &mut State::default(), &mut peer, &NoHooks, "s").unwrap();
         assert_eq!(peer.1, ["Projects/예산.md", "자산.md", "Daily/a.md"]);
         assert!(read(&phone, "Projects/plan.md").is_none());
+    }
+
+    #[test]
+    fn money_notes_made_on_the_phone_come_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pc, phone) = (dir.path().join("pc"), dir.path().join("phone"));
+        fs::create_dir_all(&pc).unwrap();
+        // Daily notes at the vault root (no daily folder): not in any folder.
+        write(&phone, "2026-12-09.md", "- 💸 4,500 커피 #식비");
+        write(&phone, "2026-12-08.md", "그냥 메모");
+        write(&phone, "Secret/돈.md", "- 💰 10,000 용돈");
+        let mut state = State::default();
+        let mut peer = DirPeer(phone.clone());
+        let s = run(&pc, &Scope::folders(&[]), &mut state, &mut peer, &NoHooks, "s").unwrap();
+        assert_eq!(s.received, 2);
+        assert_eq!(read(&pc, "2026-12-09.md").unwrap(), "- 💸 4,500 커피 #식비");
+        assert_eq!(read(&pc, "Secret/돈.md").unwrap(), "- 💰 10,000 용돈");
+        assert!(read(&pc, "2026-12-08.md").is_none());
+
+        // Edited on the PC: goes back to the phone.
+        write(&pc, "2026-12-09.md", "- 💸 4,500 커피 #식비\n- 💸 9,000 점심 #식비");
+        let s = run(&pc, &Scope::folders(&[]), &mut state, &mut peer, &NoHooks, "s").unwrap();
+        assert_eq!(s.sent, 1);
+        assert!(read(&phone, "2026-12-09.md").unwrap().contains("점심"));
     }
 
     /// Notes the order of what was sent.

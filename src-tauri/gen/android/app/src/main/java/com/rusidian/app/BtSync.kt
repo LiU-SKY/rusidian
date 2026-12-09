@@ -383,6 +383,7 @@ object BtSync {
         private val cacheFile = File(File(context.dataDir, "bt-sync"), "hashes.json")
         private val cache = try { JSONObject(cacheFile.readText()) } catch (_: Exception) { JSONObject() }
         private val junk = setOf(".DS_Store", "Thumbs.db", "desktop.ini")
+        private val moneyMarks = listOf("💸", "💰", "🏦")
 
         fun file(path: String): File {
             val parts = path.split('/')
@@ -404,9 +405,12 @@ object BtSync {
                     if (c.isDirectory) {
                         if (path != ".trash" && c.name != ".git") walk(c, path)
                     } else if (c.isFile && c.name !in junk && !c.name.endsWith(".rusidian-sync")) {
-                        val hash = hash(path, c) ?: continue
+                        val (hash, money) = hash(path, c) ?: continue
                         seen.add(path)
-                        arr.put(JSONObject().put("p", path).put("s", c.length()).put("h", hash))
+                        val o = JSONObject().put("p", path).put("s", c.length()).put("h", hash)
+                        // A note with money records syncs wherever it is (see `Entry::m`).
+                        if (money) o.put("m", true)
+                        arr.put(o)
                     }
                 }
             }
@@ -416,13 +420,18 @@ object BtSync {
             return arr
         }
 
-        private fun hash(path: String, f: File): String? {
+        /** The file's hash, and whether it is a note holding money records. */
+        private fun hash(path: String, f: File): Pair<String, Boolean>? {
             val stamp = "${f.length()}:${f.lastModified()}"
             val cached = cache.optJSONObject(path)
-            if (cached != null && cached.optString("stamp") == stamp) return cached.getString("h")
-            val h = try { hex(sha256(f.readBytes())) } catch (_: IOException) { return null }
-            cache.put(path, JSONObject().put("stamp", stamp).put("h", h))
-            return h
+            if (cached != null && cached.optString("stamp") == stamp && cached.has("m")) {
+                return cached.getString("h") to cached.getBoolean("m")
+            }
+            val data = try { f.readBytes() } catch (_: IOException) { return null }
+            val h = hex(sha256(data))
+            val money = path.endsWith(".md") && String(data, Charsets.UTF_8).let { t -> moneyMarks.any { t.contains(it) } }
+            cache.put(path, JSONObject().put("stamp", stamp).put("h", h).put("m", money))
+            return h to money
         }
 
         fun write(path: String, data: ByteArray) {

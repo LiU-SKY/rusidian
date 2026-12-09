@@ -44,6 +44,10 @@ pub struct Entry {
     pub s: u64,
     /// SHA-256 of the contents, lowercase hex.
     pub h: String,
+    /// A note holding money or balance records (💸 💰 🏦): it syncs wherever
+    /// it is, like the money notes this computer knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub m: bool,
 }
 
 /// What one sync did, as told to the phone and shown on both sides.
