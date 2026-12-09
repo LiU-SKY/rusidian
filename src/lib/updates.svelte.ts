@@ -136,9 +136,18 @@ class Updates {
     }
   }
 
-  /** Phone: open the system screen that allows Rusidian to install updates. */
-  allowInstall() {
-    return invoke("phone_update_allow");
+  /**
+   * Phone: open the system screen that allows Rusidian to install updates,
+   * and when the user comes back from it, run `then` (by default: install).
+   */
+  async allowInstall(then: () => unknown = () => this.install()) {
+    await invoke("phone_update_allow");
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", back);
+      then();
+    };
+    document.addEventListener("visibilitychange", back);
   }
 }
 

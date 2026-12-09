@@ -537,16 +537,8 @@
       noticeAction = {
         notice,
         label: "허용하러 가기",
-        run: async () => {
-          await updates.allowInstall();
-          // Back from the settings screen: try again.
-          const retry = () => {
-            if (document.visibilityState !== "visible") return;
-            document.removeEventListener("visibilitychange", retry);
-            phoneUpdate();
-          };
-          document.addEventListener("visibilitychange", retry);
-        },
+        // Back from the settings screen: try again.
+        run: () => updates.allowInstall(phoneUpdate),
       };
     } else if (updates.error) {
       notice = `업데이트하지 못했습니다: ${updates.error}`;
