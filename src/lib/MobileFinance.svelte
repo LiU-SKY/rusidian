@@ -336,7 +336,7 @@
         {#if budgetRows.length === 0}
           <span class="row-link">
             <span class="ico"><Icon name="flag" size={20} /></span>
-            <span class="row-text"><strong>예산 정하기</strong><small>한 달에 얼마 쓸지 정하면 남은 돈을 알려드려요</small></span>
+            <span class="row-text"><strong>예산 정하기</strong></span>
             <Icon name="chevron-right" size={20} />
           </span>
         {:else}
@@ -444,10 +444,9 @@
 
       <button class="card row-link phone" onclick={() => (phoneSetup = true)}>
         <span class="ico"><Icon name="bell" size={20} /></span>
-        <span class="row-text"><strong>휴대폰 알림으로 자동 기록</strong><small>은행·카드·페이 알림을 읽어 가계부에 적어요</small></span>
+        <span class="row-text"><strong>휴대폰 알림으로 자동 기록</strong></span>
         <Icon name="chevron-right" size={20} />
       </button>
-      <p class="note">기록은 그날 데일리 노트에 <code>- 💸 12,000 점심 #식비</code> 형식으로 적혀요.</p>
     {:else}
       <div class="sub-view">
         {#if tab === "fixed"}
@@ -982,15 +981,6 @@
   .undated p {
     margin: 4px 0 6px;
     font-size: 14px;
-  }
-  .note {
-    margin: 4px 4px 0;
-    font-size: 13px;
-    color: var(--text-faint);
-    line-height: 1.5;
-  }
-  .note code {
-    font-size: 12px;
   }
 
   .toast {

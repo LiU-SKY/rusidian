@@ -136,14 +136,14 @@
   </header>
 
   <form class="add" onsubmit={add}>
-    <input class="add-text" bind:value={newText} placeholder="오늘 데일리 노트에 할일 추가…" aria-label="새 할일" />
+    <input class="add-text" bind:value={newText} placeholder="할일 추가" aria-label="새 할일" />
     <label class="due-wrap"><span class="due-label">마감</span>
       <input class="add-due" type="date" bind:value={newDue} aria-label="마감일" title="마감일 (선택)" /></label>
     <button type="submit" disabled={!newText.trim()}>추가</button>
   </form>
 
   <div class="toolbar">
-    <input class="filter" type="search" bind:value={filter} placeholder="필터 (텍스트, #태그, 노트 이름)" aria-label="할일 필터" />
+    <input class="filter" type="search" bind:value={filter} placeholder="찾기 (#태그도)" aria-label="할일 필터" />
     <label class="toggle-done"><input type="checkbox" bind:checked={showDone} /> 완료 표시</label>
   </div>
 
