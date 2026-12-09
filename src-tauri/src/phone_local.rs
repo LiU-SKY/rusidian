@@ -30,6 +30,16 @@ pub struct LocalApp {
     pub suggested: bool,
 }
 
+/// The phone app's own version and a newer release, if any (Android).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PhoneUpdate {
+    pub current: String,
+    /// The newer release's version; absent when this is the newest.
+    pub latest: Option<String>,
+    /// Its APK on GitHub.
+    pub url: Option<String>,
+}
+
 #[cfg(target_os = "android")]
 mod imp {
     use super::*;
@@ -76,6 +86,22 @@ mod imp {
     pub fn open_access<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         bridge(app)?.0.run_mobile_plugin::<()>("openAccess", ()).map_err(|e| e.to_string())
     }
+
+    pub fn update_check<R: Runtime>(app: &AppHandle<R>) -> Result<PhoneUpdate, String> {
+        bridge(app)?.0.run_mobile_plugin("updateCheck", ()).map_err(|e| e.to_string())
+    }
+
+    pub fn update_install<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<(), String> {
+        #[derive(Serialize)]
+        struct Args {
+            url: String,
+        }
+        bridge(app)?.0.run_mobile_plugin::<()>("updateInstall", Args { url }).map_err(|e| e.to_string())
+    }
+
+    pub fn update_allow<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+        bridge(app)?.0.run_mobile_plugin::<()>("updateAllow", ()).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -99,6 +125,16 @@ mod imp {
     pub fn open_access<R: Runtime>(_: &AppHandle<R>) -> Result<(), String> {
         Err(NONE.into())
     }
+    const NO_UPDATE: &str = "휴대폰 앱 업데이트는 안드로이드에서만 합니다.";
+    pub fn update_check<R: Runtime>(_: &AppHandle<R>) -> Result<PhoneUpdate, String> {
+        Err(NO_UPDATE.into())
+    }
+    pub fn update_install<R: Runtime>(_: &AppHandle<R>, _: String) -> Result<(), String> {
+        Err(NO_UPDATE.into())
+    }
+    pub fn update_allow<R: Runtime>(_: &AppHandle<R>) -> Result<(), String> {
+        Err(NO_UPDATE.into())
+    }
 }
 
 pub use imp::{init, status};
@@ -119,4 +155,28 @@ pub fn phone_local_set_apps(app: AppHandle, packages: Vec<String>) -> Result<(),
 #[tauri::command]
 pub fn phone_local_open_access(app: AppHandle) -> Result<(), String> {
     imp::open_access(&app)
+}
+
+// The update commands wait on the network (and the download), so they run
+// off the main thread.
+
+/// The running version, and a newer release with an APK if there is one.
+#[tauri::command]
+pub async fn phone_update_check(app: AppHandle) -> Result<PhoneUpdate, String> {
+    tauri::async_runtime::spawn_blocking(move || imp::update_check(&app)).await.map_err(|e| e.to_string())?
+}
+
+/// Download the release APK and hand it to Android's installer. Fails with
+/// "PERMISSION" until the user lets Rusidian install apps.
+#[tauri::command]
+pub async fn phone_update_install(app: AppHandle, url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || imp::update_install(&app, url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Open the system screen that lets Rusidian install its own updates.
+#[tauri::command]
+pub fn phone_update_allow(app: AppHandle) -> Result<(), String> {
+    imp::update_allow(&app)
 }

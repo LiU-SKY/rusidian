@@ -521,6 +521,30 @@
   }
 
   // ------------------------------------------------------------- phone
+  /**
+   * The phone app updates itself: a newer release is downloaded and handed to
+   * Android right away. Android asks once (the first update, and on phones
+   * older than Android 12); after that it installs by itself, closing the app.
+   * Without permission to install apps, say how to give it.
+   */
+  async function phoneUpdate() {
+    const v = await updates.check();
+    if (!v) return;
+    notice = `새 버전 ${v}으로 업데이트합니다. 앱이 잠시 닫히면 다시 열어 주세요.`;
+    await updates.install();
+    if (updates.needsPermission) {
+      notice = `새 버전 ${v}이 나왔습니다. 자동 업데이트하려면 Rusidian이 앱을 설치하도록 허용해 주세요.`;
+      noticeAction = {
+        notice,
+        label: "허용하러 가기",
+        // Back from the settings screen: try again.
+        run: () => updates.allowInstall(phoneUpdate),
+      };
+    } else if (updates.error) {
+      notice = `업데이트하지 못했습니다: ${updates.error}`;
+    }
+  }
+
   /** The sidebar slid over the content (phone layout). */
   let drawerOpen = $state(false);
   /** Where the phone's back button goes: earlier views and notes, newest last. */
@@ -1372,13 +1396,13 @@
     // Look for a new version once, from the main window only (not in `npm run
     // tauri dev`, where it would install a release over the dev build).
     const updateTimer = setTimeout(async () => {
-      // The phone app is installed from an APK; the updater is for Windows.
-      if (import.meta.env.DEV || onPhone) return;
+      if (import.meta.env.DEV) return;
+      if (onPhone) return phoneUpdate();
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       if (destroyed || getCurrentWindow().label !== "main") return;
-      const u = await updates.check();
-      if (!u || destroyed) return;
-      notice = `새 버전 ${u.version}이 나왔습니다 (지금 ${u.currentVersion}).`;
+      const v = await updates.check();
+      if (!v || destroyed) return;
+      notice = `새 버전 ${v}이 나왔습니다 (지금 ${updates.version || updates.update?.currentVersion}).`;
       noticeAction = {
         notice,
         label: "설치하고 다시 시작",

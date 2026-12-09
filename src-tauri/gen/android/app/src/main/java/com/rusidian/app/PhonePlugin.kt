@@ -13,6 +13,11 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
 @InvokeArg
+class UpdateArgs {
+    var url: String = ""
+}
+
+@InvokeArg
 class SetAppsArgs {
     var packages: Array<String> = arrayOf()
 }
@@ -80,6 +85,52 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openAccess(invoke: Invoke) {
         activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        invoke.resolve()
+    }
+
+    /** The running version and the newest release's, with its APK. Network: off the main thread. */
+    @Command
+    fun updateCheck(invoke: Invoke) {
+        Thread {
+            try {
+                val current = AppUpdate.current(activity)
+                val latest = AppUpdate.latest()
+                val ret = JSObject()
+                ret.put("current", current)
+                if (latest.url != null && AppUpdate.newer(latest.version, current)) {
+                    ret.put("latest", latest.version)
+                    ret.put("url", latest.url)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }.start()
+    }
+
+    /** Download the APK and hand it to the installer (the app restarts as the new version). */
+    @Command
+    fun updateInstall(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateArgs::class.java)
+        if (!AppUpdate.canInstall(activity)) {
+            invoke.reject("PERMISSION")
+            return
+        }
+        Thread {
+            try {
+                val apk = AppUpdate.download(activity, args.url)
+                AppUpdate.install(activity, apk)
+                invoke.resolve()
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }.start()
+    }
+
+    /** Open the system screen that lets Rusidian install its own updates. */
+    @Command
+    fun updateAllow(invoke: Invoke) {
+        AppUpdate.openInstallPermission(activity)
         invoke.resolve()
     }
 }
