@@ -1,17 +1,26 @@
 //! Phone notifications → money records.
 //!
-//! The phone appends its bank and pay notifications to an inbox file that a
-//! sync app brings to this computer (see `rusidian_core::phone`). The window
-//! asks now and then whether the file changed, saves its unsaved notes, and
-//! has the new notifications written into the vault. What was handled, and
-//! the setup, stay on this computer (app config folder), never in the vault.
+//! The phone reads its bank, card and pay notifications into an inbox file
+//! (`@@` records, see `rusidian_core::phone`):
+//!
+//! - on the computer, a phone paired for Bluetooth sync hands its new
+//!   records over at each sync (`bt_sync.rs`); they are kept in this
+//!   computer's app data folder, one inbox per vault, and written into the
+//!   vault right away;
+//! - on a phone that is not paired with a computer, the app reads its own
+//!   inbox while open (a paired phone leaves this to the computer, so a
+//!   record is never written on both sides).
+//!
+//! What was handled, and the setup, stay on the device (app config folder),
+//! never in the vault.
 
 use crate::{all_finance, append_to_note, current, load_settings, parse_date, save_settings, vault_key, AppState};
+use rusidian_core::index::VaultIndex;
 use rusidian_core::phone::{self, LogItem, Rules, Status};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use tauri::{AppHandle, Manager, State};
 
 /// This computer's setup for one vault.
@@ -19,7 +28,8 @@ use tauri::{AppHandle, Manager, State};
 #[serde(default)]
 pub struct PhoneSetup {
     pub enabled: bool,
-    /// The inbox file the phone writes (synced to this computer).
+    /// The phone's own inbox file (on the phone; unused on a computer,
+    /// which keeps what paired phones hand over, see [`bt_inbox`]).
     pub file: String,
     /// The note records go to; `YYYY` and `MM` are the record's year and month.
     pub note: String,
@@ -66,6 +76,42 @@ fn save_states(app: &AppHandle, states: &HashMap<String, InboxState>) -> Result<
     fs::write(p, json).map_err(|e| format!("처리 기록을 저장할 수 없습니다: {e}"))
 }
 
+/// Where this computer keeps the notifications paired phones handed over
+/// for `root` (appended at each Bluetooth sync).
+pub fn bt_inbox(app: &AppHandle, root: &Path) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("bt-sync").join("inbox");
+    Some(dir.join(format!("{:016x}.txt", rusidian_core::history::hash(&vault_key(root)))))
+}
+
+/// The inbox read for `root` on this device.
+fn inbox_file(app: &AppHandle, root: &Path, setup: &PhoneSetup) -> Option<PathBuf> {
+    if cfg!(mobile) {
+        (!setup.file.is_empty()).then(|| PathBuf::from(&setup.file))
+    } else {
+        bt_inbox(app, root)
+    }
+}
+
+/// The setup used when none was saved: on a computer, notifications from a
+/// paired phone are written with the default rules.
+fn setup_or_default(app: &AppHandle, root: &Path) -> Option<PhoneSetup> {
+    let saved = load_settings(app).phone.get(&vault_key(root)).cloned();
+    if cfg!(mobile) {
+        return saved;
+    }
+    Some(saved.unwrap_or_else(|| PhoneSetup {
+        enabled: true,
+        file: String::new(),
+        note: "가계부/YYYY-MM".into(),
+        rules: Rules::default(),
+    }))
+}
+
+/// A phone paired with a computer leaves its notifications to the computer.
+fn left_to_pc(app: &AppHandle) -> bool {
+    cfg!(mobile) && crate::bt_sync::phone_paired(app)
+}
+
 fn stamp(file: &Path) -> Option<String> {
     let meta = fs::metadata(file).ok()?;
     let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
@@ -77,12 +123,10 @@ pub struct PhoneInfo {
     setup: Option<PhoneSetup>,
     /// Recent notifications and what became of them, newest first.
     log: Vec<LogItem>,
-    /// The inbox file exists (sync has brought it here).
-    file_found: bool,
-    /// What the phone's automation should append for each notification.
-    template: &'static str,
     /// On a phone: its own notification inbox (access, file, apps read).
     local: Option<crate::phone_local::LocalStatus>,
+    /// On a phone: paired with a computer, which writes the records.
+    paired: bool,
 }
 
 #[tauri::command]
@@ -90,10 +134,9 @@ pub fn phone_get(app: AppHandle, state: State<AppState>, window: tauri::WebviewW
     let (root, _) = current(&state, window.label())?;
     let key = vault_key(&root);
     let setup = load_settings(&app).phone.get(&key).cloned();
-    let file_found = setup.as_ref().is_some_and(|s| !s.file.is_empty() && Path::new(&s.file).is_file());
     let log = load_states(&app).remove(&key).map(|s| s.log).unwrap_or_default();
     let local = crate::phone_local::status(&app);
-    Ok(PhoneInfo { setup, log, file_found, template: phone::MACRODROID_TEMPLATE, local })
+    Ok(PhoneInfo { setup, log, local, paired: left_to_pc(&app) })
 }
 
 /// Save this vault's setup (`None` turns it off on this computer).
@@ -112,11 +155,8 @@ pub fn phone_set(
         }
         Some(mut s) => {
             s.file = s.file.trim().to_string();
-            if s.enabled && s.file.is_empty() {
-                return Err("휴대폰이 알림을 적는 파일을 고르세요.".into());
-            }
-            if !s.file.is_empty() && !Path::new(&s.file).is_absolute() {
-                return Err("알림 파일은 전체 경로로 적어 주세요. (예: C:\\Users\\…\\Sync\\가계부 알림.txt)".into());
+            if cfg!(desktop) {
+                s.file.clear();
             }
             let sample = phone::note_for(&s.note, "2026-01-01");
             for part in sample[..sample.len() - 3].split('/') {
@@ -136,18 +176,21 @@ pub fn phone_set(
 #[tauri::command]
 pub fn phone_changed(app: AppHandle, state: State<AppState>, window: tauri::WebviewWindow) -> Result<bool, String> {
     let (root, _) = current(&state, window.label())?;
-    let key = vault_key(&root);
-    let Some(setup) = load_settings(&app).phone.remove(&key).filter(|s| s.enabled && !s.file.is_empty()) else {
+    if left_to_pc(&app) {
+        return Ok(false);
+    }
+    let Some(setup) = setup_or_default(&app, &root).filter(|s| s.enabled) else {
         return Ok(false);
     };
-    let now = stamp(Path::new(&setup.file));
-    Ok(now.is_some() && now != load_states(&app).remove(&key).and_then(|s| s.stamp))
+    let Some(file) = inbox_file(&app, &root, &setup) else { return Ok(false) };
+    let now = stamp(&file);
+    Ok(now.is_some() && now != load_states(&app).remove(&vault_key(&root)).and_then(|s| s.stamp))
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Default)]
 pub struct PhoneResult {
     /// Records written now.
-    added: usize,
+    pub added: usize,
     /// Notes they went to.
     notes: Vec<String>,
     /// This run's notifications (newest first).
@@ -163,24 +206,61 @@ pub fn phone_process(
     window: tauri::WebviewWindow,
     today: String,
 ) -> Result<PhoneResult, String> {
-    let _running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
     let (root, index) = current(&state, window.label())?;
-    let key = vault_key(&root);
-    let setup = load_settings(&app).phone.remove(&key).ok_or("휴대폰 알림이 설정되어 있지 않습니다.")?;
-    let file = PathBuf::from(&setup.file);
+    if left_to_pc(&app) {
+        return Err("PC와 연결되어 있어 알림은 PC가 가계부에 적고, 동기화로 이 휴대폰에 돌아옵니다.".into());
+    }
+    process(&app, &root, &index, parse_date(&today)?)
+}
+
+/// Append notifications a paired phone handed over to `root`'s inbox here.
+pub fn receive(app: &AppHandle, root: &Path, records: &[u8]) -> Result<(), String> {
+    if records.iter().all(u8::is_ascii_whitespace) {
+        return Ok(());
+    }
+    let file = bt_inbox(app, root).ok_or("앱 데이터 폴더를 찾을 수 없습니다.")?;
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    // Everything handled stays remembered by key, so an old file can start over.
+    if fs::metadata(&file).is_ok_and(|m| m.len() > MAX_INBOX_BYTES / 2) {
+        let _ = fs::rename(&file, file.with_extension("old.txt"));
+    }
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(&file).map_err(|e| e.to_string())?;
+    let mut data = records.to_vec();
+    if !data.ends_with(b"\n") {
+        data.push(b'\n');
+    }
+    f.write_all(&data).map_err(|e| format!("알림을 저장할 수 없습니다: {e}"))?;
+    f.sync_all().map_err(|e| e.to_string())
+}
+
+/// Write the inbox's new notifications into `root`'s notes.
+pub fn process(app: &AppHandle, root: &Path, index: &RwLock<VaultIndex>, today: rusidian_core::date::Date) -> Result<PhoneResult, String> {
+    let _running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+    let key = vault_key(root);
+    let setup = setup_or_default(app, root).ok_or("휴대폰 알림이 설정되어 있지 않습니다.")?;
+    if !setup.enabled {
+        return Ok(PhoneResult::default());
+    }
+    let file = inbox_file(app, root, &setup).ok_or("휴대폰 알림이 설정되어 있지 않습니다.")?;
+    if !file.exists() && cfg!(desktop) {
+        return Ok(PhoneResult::default());
+    }
     let before = stamp(&file);
-    let meta = fs::metadata(&file).map_err(|_| format!("알림 파일이 없습니다: {}", setup.file))?;
+    let meta = fs::metadata(&file).map_err(|_| format!("알림 파일이 없습니다: {}", file.display()))?;
     if meta.len() > MAX_INBOX_BYTES {
         return Err("알림 파일이 너무 큽니다 (20MB까지). 휴대폰에서 파일을 비워 주세요.".into());
     }
     let bytes = fs::read(&file).map_err(|e| format!("알림 파일을 읽을 수 없습니다: {e}"))?;
     let text = String::from_utf8_lossy(&bytes);
 
-    let mut states = load_states(&app);
+    let mut states = load_states(app);
     let inbox = states.entry(key).or_default();
     let seen: HashSet<String> = inbox.seen.iter().cloned().collect();
-    let history = all_finance(&root, &index);
-    let batch = phone::process(&text, &seen, &setup.rules, &history, parse_date(&today)?);
+    let history = all_finance(root, index);
+    let batch = phone::process(&text, &seen, &setup.rules, &history, today);
 
     // Each record to its month's note, in file order.
     let mut by_note: Vec<(String, Vec<String>)> = Vec::new();
@@ -195,7 +275,7 @@ pub fn phone_process(
     for (note, lines) in &by_note {
         // On failure nothing is marked handled; the next run finds the
         // records already written as duplicates.
-        notes.push(append_to_note(&root, &index, note, lines)?);
+        notes.push(append_to_note(root, index, note, lines)?);
     }
 
     inbox.seen.extend(batch.keys.iter().cloned());
@@ -208,7 +288,7 @@ pub fn phone_process(
     log.extend(std::mem::take(&mut inbox.log));
     log.truncate(MAX_LOG);
     inbox.log = log;
-    save_states(&app, &states)?;
+    save_states(app, &states)?;
 
     let added = batch.log.iter().filter(|l| l.status == Status::Added).count();
     Ok(PhoneResult { added, notes, log: batch.log.into_iter().rev().collect() })
@@ -222,4 +302,20 @@ pub fn phone_reset(app: AppHandle, state: State<AppState>, window: tauri::Webvie
     let mut states = load_states(&app);
     states.remove(&vault_key(&root));
     save_states(&app, &states)
+}
+
+/// Apps whose notifications were written for `root` here (as the phone names them).
+pub fn logged_apps(app: &AppHandle, root: &Path) -> Vec<String> {
+    let mut apps: Vec<String> = load_states(app)
+        .remove(&vault_key(root))
+        .map(|s| s.log.into_iter().map(|l| l.app).collect())
+        .unwrap_or_default();
+    apps.sort();
+    apps.dedup();
+    apps
+}
+
+/// The note pattern records go to for `root` (`가계부/YYYY-MM` by default).
+pub fn note_pattern(app: &AppHandle, root: &Path) -> String {
+    setup_or_default(app, root).map(|s| s.note).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "가계부/YYYY-MM".into())
 }

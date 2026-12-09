@@ -11,8 +11,11 @@
 //!   next to it as `name (충돌 …).ext` on both sides (as Git sync does);
 //!   a file edited on one side and deleted on the other is kept.
 //!
-//! Only what Git sync would upload takes part: the settings folder and the
-//! chosen note folders (`sync.rs`), files up to [`sync::LARGE_BYTES`].
+//! What takes part is a [`Scope`]: what Git sync would upload (the settings
+//! folder and the chosen note folders, `sync.rs`) plus the notes the phone
+//! needs for the money views, files up to [`sync::LARGE_BYTES`]. Settings
+//! and money notes go first, so a phone is usable even if the first sync of
+//! a big vault is cut short.
 
 use super::auth::sha256_hex;
 use super::proto::{Entry, Summary};
@@ -27,8 +30,13 @@ use std::time::UNIX_EPOCH;
 pub trait Peer {
     fn list(&mut self) -> Result<Vec<Entry>, String>;
     fn get(&mut self, path: &str) -> Result<Vec<u8>, String>;
+    /// May return before the phone confirms; [`Peer::flush`] waits.
     fn put(&mut self, path: &str, data: &[u8]) -> Result<(), String>;
     fn del(&mut self, path: &str) -> Result<(), String>;
+    /// Wait until everything sent was stored.
+    fn flush(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// How this computer changes its own files (file history, system trash).
@@ -80,21 +88,55 @@ impl State {
     }
 }
 
-/// A vault-relative path that is safe to use and takes part in sync.
-pub fn allowed(path: &str, folders: &[String]) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(['\\', ':', '\0'])) {
-        return false;
+/// What takes part in the sync with a phone.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Scope {
+    /// Note folders, whole (normalized).
+    pub folders: Vec<String>,
+    /// Single files besides (the money notes outside those folders).
+    pub files: BTreeSet<String>,
+}
+
+impl Scope {
+    pub fn new(folders: &[String], files: impl IntoIterator<Item = String>) -> Scope {
+        Scope { folders: sync::normalize_folders(folders), files: files.into_iter().collect() }
     }
-    let name = parts[parts.len() - 1];
-    // Half-written files of a cut sync (see `write_local`) never travel.
-    if JUNK.contains(&name) || parts.contains(&".git") || name.ends_with(".rusidian-sync") {
-        return false;
+
+    /// Just the folders (Git sync's choice).
+    pub fn folders(folders: &[String]) -> Scope {
+        Scope::new(folders, [])
     }
-    if parts[0] == SETTINGS_DIR {
-        return parts.len() > 1 && !(parts.len() == 2 && DEVICE_FILES.contains(&name));
+
+    /// A vault-relative path that is safe to use and takes part in sync.
+    pub fn allows(&self, path: &str) -> bool {
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(['\\', ':', '\0'])) {
+            return false;
+        }
+        let name = parts[parts.len() - 1];
+        // Half-written files of a cut sync (see `write_local`) never travel.
+        if JUNK.contains(&name) || parts.contains(&".git") || name.ends_with(".rusidian-sync") {
+            return false;
+        }
+        if parts[0] == SETTINGS_DIR {
+            return parts.len() > 1 && !(parts.len() == 2 && DEVICE_FILES.contains(&name));
+        }
+        if parts[0] == ".trash" {
+            return false;
+        }
+        self.files.contains(path) || (parts.len() > 1 && self.folders.iter().any(|f| path.starts_with(&format!("{f}/"))))
     }
-    parts.len() > 1 && sync::normalize_folders(folders).iter().any(|f| path.starts_with(&format!("{f}/")))
+
+    /// Order of transfer: settings, then the money notes, then the rest.
+    fn rank(&self, path: &str) -> u8 {
+        if path.starts_with(&format!("{SETTINGS_DIR}/")) {
+            0
+        } else if self.files.contains(path) {
+            1
+        } else {
+            2
+        }
+    }
 }
 
 /// `root/path`, refusing anything that would leave the vault.
@@ -106,11 +148,33 @@ pub fn join(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 /// Every file of this computer that takes part, with its hash.
-pub fn local_files(root: &Path, folders: &[String], cache: &mut BTreeMap<String, Cached>) -> BTreeMap<String, String> {
+pub fn local_files(root: &Path, scope: &Scope, cache: &mut BTreeMap<String, Cached>) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     let mut tops = vec![SETTINGS_DIR.to_string()];
-    tops.extend(sync::normalize_folders(folders));
+    tops.extend(scope.folders.iter().cloned());
     let mut stack: Vec<(PathBuf, String)> = tops.into_iter().map(|t| (root.join(&t), t)).collect();
+    let mut add = |path: String, full: &Path, found: &mut BTreeMap<String, String>| {
+        let Ok(meta) = fs::metadata(full) else { return };
+        if !meta.is_file() || meta.len() > LARGE_BYTES {
+            return;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let hash = match cache.get(&path) {
+            Some(c) if c.size == meta.len() && c.mtime == mtime && mtime != 0 => c.hash.clone(),
+            _ => {
+                let Ok(data) = fs::read(full) else { return };
+                let hash = sha256_hex(&data);
+                cache.insert(path.clone(), Cached { size: meta.len(), mtime, hash: hash.clone() });
+                hash
+            }
+        };
+        found.insert(path, hash);
+    };
     while let Some((dir, rel)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
@@ -121,31 +185,14 @@ pub fn local_files(root: &Path, folders: &[String], cache: &mut BTreeMap<String,
                 if name != ".git" {
                     stack.push((entry.path(), path));
                 }
-                continue;
+            } else if ft.is_file() && scope.allows(&path) {
+                add(path, &entry.path(), &mut found);
             }
-            if !ft.is_file() || !allowed(&path, folders) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.len() > LARGE_BYTES {
-                continue;
-            }
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            let hash = match cache.get(&path) {
-                Some(c) if c.size == meta.len() && c.mtime == mtime && mtime != 0 => c.hash.clone(),
-                _ => {
-                    let Ok(data) = fs::read(entry.path()) else { continue };
-                    let hash = sha256_hex(&data);
-                    cache.insert(path.clone(), Cached { size: meta.len(), mtime, hash: hash.clone() });
-                    hash
-                }
-            };
-            found.insert(path, hash);
+        }
+    }
+    for f in &scope.files {
+        if !found.contains_key(f) && scope.allows(f) {
+            add(f.clone(), &root.join(f), &mut found);
         }
     }
     cache.retain(|p, _| found.contains_key(p));
@@ -182,28 +229,40 @@ fn free_conflict_name(path: &str, stamp: &str, taken: &dyn Fn(&str) -> bool) -> 
     (2..).map(|n| sync::conflict_name(path, &format!("{stamp} {n}"))).find(|c| !taken(c)).unwrap()
 }
 
-/// Sync `root` with the phone. `state` is updated as each file is done, so
-/// it is worth saving even when this fails halfway. `stamp` names conflict
-/// copies (`2026-12-09 1130`).
+/// Sync `root` with the phone. `stamp` names conflict copies
+/// (`2026-12-09 1130`).
+///
+/// Save `state` only when this succeeds: after a cut connection the old
+/// base is still right (every file moved so far is simply the same on both
+/// sides next time), while a base claiming a file the phone never got would
+/// read as "deleted on the phone". The hash cache is worth keeping anyway.
 pub fn run(
     root: &Path,
-    folders: &[String],
+    scope: &Scope,
     state: &mut State,
     peer: &mut dyn Peer,
     hooks: &dyn Hooks,
     stamp: &str,
 ) -> Result<Summary, String> {
-    let local = local_files(root, folders, &mut state.cache);
+    let local = local_files(root, scope, &mut state.cache);
     let remote: BTreeMap<String, String> = peer
         .list()?
         .into_iter()
-        .filter(|e| allowed(&e.p, folders) && e.s <= LARGE_BYTES)
+        .filter(|e| scope.allows(&e.p) && e.s <= LARGE_BYTES)
         .map(|e| (e.p, e.h))
         .collect();
     // A folder taken off the list leaves sync; its files stay on both sides.
-    state.base.retain(|p, _| allowed(p, folders));
+    state.base.retain(|p, _| scope.allows(p));
 
-    let paths: BTreeSet<String> = local.keys().chain(remote.keys()).chain(state.base.keys()).cloned().collect();
+    let mut paths: Vec<String> = local
+        .keys()
+        .chain(remote.keys())
+        .chain(state.base.keys())
+        .cloned()
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    paths.sort_by_key(|p| scope.rank(p));
     let mut summary = Summary::default();
     for path in paths {
         let (l, r) = (local.get(&path), remote.get(&path));
@@ -272,6 +331,7 @@ pub fn run(
             }
         }
     }
+    peer.flush()?;
     Ok(summary)
 }
 
@@ -323,28 +383,66 @@ pub(crate) mod tests {
         fs::read_to_string(root.join(path)).ok()
     }
 
-    fn folders() -> Vec<String> {
-        vec!["Daily".into(), "가계부".into()]
+    fn folders() -> Scope {
+        Scope::folders(&["Daily".into(), "가계부".into()])
     }
 
     #[test]
-    fn allow_list() {
-        let f = folders();
-        assert!(allowed("Daily/a.md", &f));
-        assert!(allowed("Daily/sub/a.md", &f));
-        assert!(allowed(".obsidian/app.json", &f));
-        assert!(allowed(".obsidian/plugins/x/main.js", &f));
-        assert!(!allowed(".obsidian/workspace.json", &f));
-        assert!(!allowed("Secret/a.md", &f));
-        assert!(!allowed("root.md", &f));
-        assert!(!allowed("Daily/../Secret/a.md", &f));
-        assert!(!allowed("Daily//a.md", &f));
-        assert!(!allowed("Daily\\a.md", &f));
-        assert!(!allowed("Daily/Thumbs.db", &f));
-        assert!(!allowed("Daily/.git/config", &f));
-        assert!(!allowed(".trash/a.md", &f));
-        assert!(!allowed("Daily/.a.md.rusidian-sync", &f));
+    fn scope() {
+        let f = Scope::new(&["Daily".into(), "가계부".into()], ["자산.md".to_string(), "Projects/돈.md".to_string()]);
+        assert!(f.allows("Daily/a.md"));
+        assert!(f.allows("Daily/sub/a.md"));
+        assert!(f.allows(".obsidian/app.json"));
+        assert!(f.allows(".obsidian/plugins/x/main.js"));
+        assert!(!f.allows(".obsidian/workspace.json"));
+        assert!(!f.allows("Secret/a.md"));
+        assert!(!f.allows("root.md"));
+        assert!(f.allows("자산.md"));
+        assert!(f.allows("Projects/돈.md"));
+        assert!(!f.allows("Projects/other.md"));
+        assert!(!f.allows("Daily/../Secret/a.md"));
+        assert!(!f.allows("Daily//a.md"));
+        assert!(!f.allows("Daily\\a.md"));
+        assert!(!f.allows("Daily/Thumbs.db"));
+        assert!(!f.allows("Daily/.git/config"));
+        assert!(!f.allows(".trash/a.md"));
+        assert!(!f.allows("Daily/.a.md.rusidian-sync"));
         assert!(join(Path::new("/v"), "../x").is_err());
+        assert!(f.rank(".obsidian/app.json") < f.rank("자산.md") && f.rank("자산.md") < f.rank("Daily/a.md"));
+    }
+
+    #[test]
+    fn money_notes_outside_the_folders_travel_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pc, phone) = (dir.path().join("pc"), dir.path().join("phone"));
+        write(&pc, "자산.md", "- 🏦 1,000,000 국민은행");
+        write(&pc, "Projects/예산.md", "- 💸 5,000 커피");
+        write(&pc, "Projects/plan.md", "private");
+        write(&pc, "Daily/a.md", "a");
+        fs::create_dir_all(&phone).unwrap();
+        let scope = Scope::new(&["Daily".into()], ["자산.md".to_string(), "Projects/예산.md".to_string()]);
+        let mut peer = Recorder(DirPeer(phone.clone()), Vec::new());
+        run(&pc, &scope, &mut State::default(), &mut peer, &NoHooks, "s").unwrap();
+        assert_eq!(peer.1, ["Projects/예산.md", "자산.md", "Daily/a.md"]);
+        assert!(read(&phone, "Projects/plan.md").is_none());
+    }
+
+    /// Notes the order of what was sent.
+    struct Recorder(DirPeer, Vec<String>);
+    impl Peer for Recorder {
+        fn list(&mut self) -> Result<Vec<Entry>, String> {
+            self.0.list()
+        }
+        fn get(&mut self, path: &str) -> Result<Vec<u8>, String> {
+            self.0.get(path)
+        }
+        fn put(&mut self, path: &str, data: &[u8]) -> Result<(), String> {
+            self.1.push(path.to_string());
+            self.0.put(path, data)
+        }
+        fn del(&mut self, path: &str) -> Result<(), String> {
+            self.0.del(path)
+        }
     }
 
     #[test]

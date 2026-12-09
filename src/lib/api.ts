@@ -849,10 +849,10 @@ export interface PhoneLocalApp {
 export interface PhoneInfo {
   setup: PhoneSetup | null;
   log: PhoneLogItem[];
-  file_found: boolean;
-  template: string;
   /** Present only in the Android app. */
   local: PhoneLocal | null;
+  /** On a phone: paired with a PC, which writes the records. */
+  paired: boolean;
 }
 
 export interface PhoneResult {
@@ -983,8 +983,16 @@ export const btPcCancel = () => invoke<void>("bt_pc_cancel");
 export const btPcUnpair = (phone: string) => invoke<void>("bt_pc_unpair", { phone });
 /** Which note folders sync (shared by Git and Bluetooth sync). */
 export const setSyncFolders = (folders: string[]) => invoke<void>("set_sync_folders", { folders });
-/** A phone paired, synced, or the Bluetooth server changed. */
-export const onBtSync = (cb: () => void): Promise<UnlistenFn> => listen("bt-sync", () => cb());
+/** After a phone's sync (null: a pairing or the server's state changed). */
+export interface BtSyncEvent {
+  name: string;
+  ok: boolean;
+  text: string;
+  /** Money records written from the phone's notifications. */
+  recorded: number;
+}
+export const onBtSync = (cb: (e: BtSyncEvent | null) => void): Promise<UnlistenFn> =>
+  listen<BtSyncEvent | null>("bt-sync", (e) => cb(e.payload));
 
 export interface BtPhoneStatus {
   supported: boolean;
@@ -1001,6 +1009,11 @@ export interface BtPhoneStatus {
   last_sync?: number;
   last_result: string | null;
   last_ok: boolean;
+  /** Money apps picked by themselves at the first sync (labels). */
+  setup_apps: string | null;
+  /** Notification access is granted (needed to read money apps). */
+  notification_access: boolean;
+  apps_picked: number;
 }
 
 export interface BtDevice {
@@ -1012,7 +1025,9 @@ export interface BtDevice {
 
 export interface BtSyncResult {
   text: string;
-  summary: { sent: number; received: number; deleted_here: number; deleted_there: number; conflicts: string[] };
+  summary: {
+    sent: number; received: number; deleted_here: number; deleted_there: number; conflicts: string[]; recorded: number;
+  };
 }
 
 export const btPhoneStatus = () => invoke<BtPhoneStatus>("bt_phone", { cmd: "status" });

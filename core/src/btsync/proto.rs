@@ -8,7 +8,12 @@
 //! A session: the phone connects and says `hello` (pairing or sync), this
 //! computer answers with a `challenge`, the phone proves it knows the key
 //! (`proof`), and this computer proves it too (`ok`). Then this computer
-//! drives the sync with `list` / `get` / `put` / `del` and ends with `bye`.
+//! sends the phone's `setup` (which money apps to read), takes the phone's
+//! new bank and card notifications (`inbox`), drives the sync with `list` /
+//! `get` / `put` / `del`, and ends with `bye`.
+//!
+//! Raw frames marked `z` are zlib-compressed (Bluetooth is slow; notes
+//! shrink to a third or less).
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,7 +22,7 @@ use std::io::{self, Read, Write};
 /// The RFCOMM service both sides look for (SDP).
 pub const SERVICE_UUID: &str = "8d3f2a61-4b7e-4c59-9a1e-52757369646e";
 pub const SERVICE_NAME: &str = "Rusidian 동기화";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// No frame is larger (files over `sync::LARGE_BYTES` are not synced).
 pub const MAX_FRAME: usize = 64 << 20;
 
@@ -55,11 +60,14 @@ pub struct Summary {
     /// Conflict copies made (both sides changed a file).
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// Money records written from the phone's notifications.
+    #[serde(default)]
+    pub recorded: u32,
 }
 
 impl Summary {
     pub fn changed(&self) -> bool {
-        self.sent + self.received + self.deleted_there + self.deleted_here > 0 || !self.conflicts.is_empty()
+        self.sent + self.received + self.deleted_there + self.deleted_here + self.recorded > 0 || !self.conflicts.is_empty()
     }
 
     /// One line for the user.
@@ -68,6 +76,9 @@ impl Summary {
             return "바뀐 파일 없음".into();
         }
         let mut parts = Vec::new();
+        if self.recorded > 0 {
+            parts.push(format!("알림 {}건 가계부에 기록", self.recorded));
+        }
         if self.received > 0 {
             parts.push(format!("휴대폰에서 {}개 받음", self.received));
         }
@@ -100,16 +111,74 @@ pub enum Msg {
         vault: String,
     },
     Error { msg: String },
+    /// What the phone should set up by itself: names of the banks, cards
+    /// and pay apps this computer knows, to pick the apps whose
+    /// notifications are read (only when none are picked yet).
+    Setup { apps: Vec<String> },
+    /// Ask for the notifications the phone has not handed over yet.
+    Inbox,
+    /// They are stored here: the phone may forget them.
+    InboxOk,
     List,
-    Files { files: Vec<Entry> },
+    /// `files`, or with `z` a compressed raw frame holding the JSON array.
+    Files {
+        #[serde(default)]
+        files: Vec<Entry>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        z: bool,
+    },
     Get { p: String },
     /// Followed by a raw frame with the contents.
-    Data { p: String },
+    Data {
+        p: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        z: bool,
+    },
     /// Followed by a raw frame with the contents.
-    Put { p: String },
+    Put {
+        p: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        z: bool,
+    },
     Del { p: String },
     Done,
     Bye { summary: Summary },
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Compress `data` when that saves something worth it: `(bytes, z)`.
+pub fn pack(data: &[u8]) -> (Vec<u8>, bool) {
+    use flate2::{Compression, write::ZlibEncoder};
+    if data.len() < 256 {
+        return (data.to_vec(), false);
+    }
+    let mut enc = ZlibEncoder::new(Vec::with_capacity(data.len() / 2), Compression::new(6));
+    if enc.write_all(data).is_err() {
+        return (data.to_vec(), false);
+    }
+    match enc.finish() {
+        Ok(z) if z.len() < data.len() - data.len() / 10 => (z, true),
+        _ => (data.to_vec(), false),
+    }
+}
+
+/// Undo [`pack`].
+pub fn unpack(data: Vec<u8>, z: bool) -> Result<Vec<u8>, String> {
+    if !z {
+        return Ok(data);
+    }
+    let mut out = Vec::with_capacity(data.len() * 3);
+    flate2::read::ZlibDecoder::new(&data[..])
+        .take(MAX_FRAME as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("압축을 풀 수 없습니다: {e}"))?;
+    if out.len() > MAX_FRAME {
+        return Err("받은 데이터가 너무 큽니다.".into());
+    }
+    Ok(out)
 }
 
 pub fn write_frame(w: &mut impl Write, data: &[u8]) -> io::Result<()> {
@@ -188,5 +257,19 @@ mod tests {
     fn oversized_frames_are_refused() {
         let mut r = &[0xff, 0xff, 0xff, 0xff][..];
         assert!(read_frame(&mut r).is_err());
+    }
+
+    #[test]
+    fn packing_only_when_it_pays() {
+        let text = "- 💸 12,000 점심 #식비\n".repeat(100);
+        let (z, packed) = pack(text.as_bytes());
+        assert!(packed && z.len() < text.len() / 5);
+        assert_eq!(unpack(z, true).unwrap(), text.as_bytes());
+        assert_eq!(pack(b"short"), (b"short".to_vec(), false));
+        // Already compressed data (random bytes) is sent as it is.
+        let noise = crate::btsync::auth::random(4096).unwrap();
+        assert_eq!(pack(&noise), (noise.clone(), false));
+        assert!(unpack(b"not zlib".to_vec(), true).is_err());
+        assert_eq!(serde_json::to_string(&Msg::Put { p: "a".into(), z: false }).unwrap(), r#"{"t":"put","p":"a"}"#);
     }
 }

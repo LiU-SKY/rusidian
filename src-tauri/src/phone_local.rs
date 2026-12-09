@@ -2,9 +2,10 @@
 //!
 //! On Android, `FinanceNotificationListener` (Kotlin, in `gen/android`)
 //! appends the notifications of the money apps the user picked to an inbox
-//! file in the app's private storage, in the same format MacroDroid writes on
-//! the desktop setup. `phone_inbox` then reads that file like any other, so
-//! the notifications never leave the phone. This module is the bridge to the
+//! file in the app's private storage, in the `@@` record format
+//! (`rusidian_core::phone`). A phone paired with a PC hands new records to
+//! it at each Bluetooth sync (`BtSync.kt`); otherwise `phone_inbox` reads
+//! the file here. Nothing goes over the internet. This module is the bridge to the
 //! Kotlin `PhonePlugin`: notification access, and which apps to read.
 //! On the desktop there is no local inbox and these commands say so.
 

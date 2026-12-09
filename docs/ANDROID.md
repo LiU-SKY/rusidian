@@ -6,7 +6,7 @@
 | 파일 | 하는 일 |
 |------|---------|
 | `FinanceNotificationListener.kt` | 고른 은행·카드·페이 앱의 알림만 읽어 `PhoneInbox`에 덧붙임 (앱이 꺼져 있어도 동작) |
-| `PhoneInbox.kt` | 앱 전용 저장소의 `phone-inbox/inbox.txt`에 MacroDroid와 같은 `@@` 형식으로 기록, 읽을 앱 목록 |
+| `PhoneInbox.kt` | 앱 전용 저장소의 `phone-inbox/inbox.txt`에 `@@` 형식으로 기록(PC와 짝지었으면 동기화 때 PC로 보냄), 읽을 앱 목록 |
 | `PhonePlugin.kt` | 화면(휴대폰 알림 대화상자)에서 쓰는 명령: 알림 접근 상태, 앱 목록, 고르기, 설정 열기 |
 | `BtSync.kt` 외 `Bt*.kt` | PC와 블루투스 동기화 — [BLUETOOTH_SYNC.md](BLUETOOTH_SYNC.md) |
 

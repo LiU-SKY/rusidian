@@ -11,10 +11,22 @@ import android.service.notification.StatusBarNotification
  * notifications are ignored without being looked at.
  *
  * Android keeps this service running on its own once the user grants
- * notification access, so payments are caught even while Rusidian is closed;
- * they become money records the next time the app is opened.
+ * notification access, so payments are caught even while Rusidian is closed.
+ * A phone paired with a PC hands them over at the next Bluetooth sync, tried
+ * right away; the PC writes the records and sends them back. Otherwise they
+ * become money records the next time the app is opened.
  */
 class FinanceNotificationListener : NotificationListenerService() {
+    companion object {
+        /** The user has granted notification access. */
+        fun enabled(context: android.content.Context): Boolean {
+            val flat = android.provider.Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+                ?: return false
+            val me = android.content.ComponentName(context, FinanceNotificationListener::class.java)
+            return flat.split(":").any { android.content.ComponentName.unflattenFromString(it) == me }
+        }
+    }
+
     /** Notifications are often posted again when updated; remember recent ones. */
     private val recent = ArrayDeque<String>()
 
@@ -46,6 +58,7 @@ class FinanceNotificationListener : NotificationListenerService() {
         }
         try {
             PhoneInbox.append(ctx, sbn.postTime, app, title, text)
+            if (BtSync.pairedAddress(ctx) != null && BtSync.autoSync(ctx)) BtSyncJob.runSoon(ctx)
         } catch (e: Exception) {
             android.util.Log.w("Rusidian", "알림을 기록하지 못했습니다", e)
         }

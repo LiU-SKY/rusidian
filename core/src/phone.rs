@@ -1,9 +1,9 @@
-//! Bank and payment notifications forwarded from a phone.
+//! Bank and payment notifications read on a phone.
 //!
-//! An automation app on the phone (MacroDroid on Android) appends each
-//! notification of the bank and pay apps to one text file, and a sync app
-//! (Syncthing) brings that file to this computer. A record starts with a
-//! header line and its text follows up to the next header:
+//! The Android app appends each notification of the bank, card and pay apps
+//! the user picked to one text file, and hands new records to the paired
+//! computer at each Bluetooth sync. A record starts with a header line and
+//! its text follows up to the next header:
 //!
 //! ```text
 //! @@ 2026-11-14 13:22 | 토스 | 토스뱅크
@@ -12,7 +12,7 @@
 //!
 //! (date and time, the app, the notification's title). The file is only
 //! read, never written: records already handled are remembered by key on
-//! this computer, so the phone may empty the file at any time.
+//! the device that writes them, so the file may start over at any time.
 
 use crate::date::Date;
 use crate::finance::{self, EntryKind, FinanceItem};
@@ -505,11 +505,6 @@ pub fn note_for(pattern: &str, date: &str) -> String {
     let p = p.replace("YYYY", y).replace("MM", m);
     if p.to_lowercase().ends_with(".md") { p } else { format!("{p}.md") }
 }
-
-/// The text the phone's automation app should append for each notification
-/// (MacroDroid's magic-text names).
-pub const MACRODROID_TEMPLATE: &str =
-    "@@ [year]-[month_digit]-[dayofmonth] [hour]:[minute] | [app_name] | [notification_title]\n[notification]";
 
 #[cfg(test)]
 mod tests {
