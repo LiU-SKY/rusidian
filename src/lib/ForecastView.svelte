@@ -116,10 +116,6 @@
 </script>
 
 <div class="forecast view-in">
-  <p class="intro">
-    오늘부터 앞으로 <strong>들어올 돈과 나갈 돈</strong>입니다. 고정지출 탭의 고정수입·고정지출 중 아직 기록이 없는 것과,
-    아래 카드의 이용기간 사용액(카드 대금)을 결제일에 모아 보여줍니다.
-  </p>
 
   {#if error}<p class="message error" role="alert">{error}</p>{/if}
   {#if notice}
@@ -157,7 +153,7 @@
       </select>
     </div>
     {#if overview && items.length === 0}
-      <p class="empty">이 기간에 예정된 돈이 없습니다. 고정지출 탭에서 고정수입·지출을, 아래에서 카드를 등록하세요.</p>
+      <p class="empty">이 기간에 예정된 돈이 없어요.</p>
     {/if}
     <ul class="rows">
       {#each items as u, i (i)}
@@ -183,14 +179,13 @@
       <h2>카드 <span class="n">{overview?.cards.length ?? 0}</span></h2>
       <button class="add-btn" onclick={() => openCard(null)}><Icon name="plus" size={14} /> 추가</button>
     </div>
-    <p class="hint">기록 내용에 키워드(예: 휴대폰 알림이 붙이는 <code>[KB국민카드]</code>)가 들어간 결제를 그 카드 사용으로 셉니다.</p>
     {#if editing}
       <form class="card-form" onsubmit={saveCard}>
         <label>카드 이름<input bind:value={cName} placeholder="국민카드" required /></label>
         <label>키워드<input bind:value={cKeyword} placeholder={cName || "[KB국민카드]"} spellcheck="false" /></label>
         <label>결제일<span class="d"><input type="number" min="1" max="31" bind:value={cPay} />일</span></label>
         <label>이용기간 시작<span class="d"><input type="number" min="1" max="31" bind:value={cStart} />일</span></label>
-        <p class="hint wide">카드사 안내의 "이용기간"이 <strong>전월 1일~말일</strong>이면 1, <strong>전월 12일~당월 11일</strong>이면 12.</p>
+        <p class="hint wide">키워드가 든 결제를 이 카드로 셉니다. 이용기간이 전월 1일~말일이면 시작은 1.</p>
         {#if formError}<p class="wide message error" role="alert">{formError}</p>{/if}
         <div class="wide actions">
           {#if editing.index !== null}<button type="button" class="add-btn danger" onclick={deleteCard}><Icon name="trash" size={13} /> 빼기</button>{/if}
@@ -221,7 +216,6 @@
     flex-direction: column;
     gap: 16px;
   }
-  .intro,
   .hint {
     margin: 0;
     font-size: 13px;
@@ -241,13 +235,6 @@
     font: inherit;
     font-size: 12px;
     padding: 3px 6px;
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    background: var(--code-bg);
-    padding: 0 3px;
-    border-radius: 3px;
   }
   .in {
     color: var(--accent);

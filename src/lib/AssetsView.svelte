@@ -151,10 +151,6 @@
 </script>
 
 <div class="assets view-in">
-  <p class="intro">
-    계좌 잔액을 노트에 <code>- 🏦 2,700,000 계좌 이름 #분류 📅 날짜</code>로 기록하면, 계좌마다 가장 최근 기록을 지금 잔액으로 봅니다.
-    잔액은 설정이 아니라 노트에 있어서, 동기화할 폴더를 고를 때 함께 정할 수 있습니다.
-  </p>
 
   {#if error}<p class="message error" role="alert">{error}</p>{/if}
   {#if notice}
@@ -202,7 +198,7 @@
   </section>
 
   {#if loaded && accounts.length === 0}
-    <p class="empty">아직 잔액 기록이 없습니다. 위에서 계좌별 잔액을 기록해 보세요.</p>
+    <p class="empty">잔액 기록이 없어요.</p>
   {/if}
 
   {#each groups as g (g.name)}
@@ -262,7 +258,7 @@
 
   <section class="panel">
     <h2>저축으로 볼 분류</h2>
-    <p class="hint">가계부에서 이 분류(하위 분류 포함)의 💸 기록은 지출이 아니라 저축으로 셉니다. 자산의 이 분류는 '모으는 돈'입니다.</p>
+    <p class="hint">이 분류의 기록은 지출이 아닌 저축으로 셉니다.</p>
     <div class="savings">
       <input bind:value={savingsText} placeholder="저축, 투자" aria-label="저축으로 볼 분류 (쉼표로 구분)" />
       <button onclick={saveSavings}>저장</button>
@@ -276,7 +272,6 @@
     flex-direction: column;
     gap: 16px;
   }
-  .intro,
   .hint {
     margin: 0;
     font-size: 13px;
@@ -286,13 +281,6 @@
     margin: -4px 0 8px;
     font-size: 12px;
     color: var(--text-faint);
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    background: var(--code-bg);
-    padding: 0 3px;
-    border-radius: 3px;
   }
   .message {
     display: flex;

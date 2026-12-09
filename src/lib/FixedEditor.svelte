@@ -78,7 +78,7 @@
         <label class="wide">찾을 글자 (키워드)
           <input bind:value={keyword} placeholder={name || "기록 내용에 들어가는 글자"} spellcheck="false" />
         </label>
-        <p class="wide note">그 달 기록 중 내용에 이 글자가 들어간 결제를 이 고정지출로 봅니다. 대소문자는 가리지 않습니다. 비우면 이름을 씁니다.</p>
+        <p class="wide note">이 글자가 든 기록을 이 고정지출로 봅니다. 비우면 이름을 씁니다.</p>
         <label>분류
           <input bind:value={category} list="fixed-edit-categories" placeholder="없음" spellcheck="false" />
           <datalist id="fixed-edit-categories">{#each categories as c (c)}<option value={c}></option>{/each}</datalist>

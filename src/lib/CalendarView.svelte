@@ -510,7 +510,7 @@
       {/if}
 
       <form class="add" onsubmit={add}>
-        <input bind:this={addInput} bind:value={newText} placeholder="{longLabel(selected)} 마감 할일 추가… (14:00 회의 처럼 시간도)" aria-label="새 할일" />
+        <input bind:this={addInput} bind:value={newText} placeholder="{longLabel(selected)} 할일 추가" aria-label="새 할일" />
         <button type="submit" disabled={!newText.trim()}>추가</button>
       </form>
 

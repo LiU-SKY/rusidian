@@ -146,10 +146,6 @@
 </script>
 
 <div class="fixed view-in">
-  <p class="intro">
-    매달 나가는 돈(과 월급처럼 들어오는 돈)을 등록해 두면, 그 달 기록에서 <strong>키워드가 들어간 기록</strong>을 찾아 냈는지·받았는지 보여줍니다.
-    목록은 vault의 <code>.obsidian/rusidian.json</code>에 저장됩니다.
-  </p>
 
   {#if error}<p class="message error" role="alert">{error}</p>{/if}
   {#if notice}
@@ -193,10 +189,10 @@
       <button class="add-btn" onclick={() => (editing = { index: null, value: empty() })}><Icon name="plus" size={14} /> 추가</button>
     </div>
     {#if overview?.remind_days != null && !settings.notifications}
-      <p class="hint warn">설정(Ctrl+,)에서 <strong>알림</strong>을 켜야 알림이 옵니다.</p>
+      <p class="hint warn">설정에서 <strong>알림</strong>을 켜야 알림이 옵니다.</p>
     {/if}
     {#if overview && rows.length === 0}
-      <p class="empty">아직 등록한 고정지출이 없습니다. 아래 후보에서 추가하거나 직접 추가하세요.</p>
+      <p class="empty">등록한 고정지출이 없어요.</p>
     {/if}
     <ul class="rows">
       {#each rows as r (r.index)}
@@ -233,7 +229,7 @@
     <section class="panel">
       <h2>기록에서 찾은 후보 <span class="n">{overview.suggestions.length}</span></h2>
       <p class="hint">
-        두 달 이상, 매달 비슷한 날에 비슷한 금액으로 나간 결제입니다.
+        매달 비슷하게 나간 결제예요.
         {#if overview.ignored > 0}<button class="link" onclick={unhide}>숨긴 후보 {overview.ignored}개 다시 보기</button>{/if}
       </p>
       <ul class="rows">
@@ -284,7 +280,6 @@
     flex-direction: column;
     gap: 16px;
   }
-  .intro,
   .hint {
     margin: 0;
     font-size: 13px;
@@ -330,13 +325,6 @@
   .hide-btn:hover {
     background: var(--hover);
     color: var(--text);
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    background: var(--code-bg);
-    padding: 0 3px;
-    border-radius: 3px;
   }
   .message {
     display: flex;
