@@ -25,6 +25,7 @@ struct OpenVault {
     _watcher: Option<VaultWatcher>,
 }
 
+mod bt_sync;
 mod file_history;
 mod phone_inbox;
 mod phone_local;
@@ -1692,15 +1693,19 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // Android: the phone reads its own bank and card notifications.
-        .plugin(phone_local::init());
+        .plugin(phone_local::init())
+        // Android: Bluetooth sync with the PC (Kotlin BtPlugin).
+        .plugin(bt_sync::plugin());
     // Updates from the GitHub releases (see `plugins.updater` in tauri.conf.json).
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .plugin(tauri_plugin_process::init())
         .manage(AppState::default())
+        .manage(bt_sync::BtState::default())
         .setup(|app| {
             file_history::init(app.handle());
+            bt_sync::init(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("vault", |ctx, request, responder| {
@@ -1812,6 +1817,12 @@ pub fn run() {
             phone_local::phone_local_apps,
             phone_local::phone_local_set_apps,
             phone_local::phone_local_open_access,
+            bt_sync::bt_pc_status,
+            bt_sync::bt_pc_pair,
+            bt_sync::bt_pc_cancel,
+            bt_sync::bt_pc_unpair,
+            bt_sync::set_sync_folders,
+            bt_sync::bt_phone,
             phone_local::phone_update_check,
             phone_local::phone_update_install,
             phone_local::phone_update_allow,

@@ -8,6 +8,7 @@
 | `FinanceNotificationListener.kt` | 고른 은행·카드·페이 앱의 알림만 읽어 `PhoneInbox`에 덧붙임 (앱이 꺼져 있어도 동작) |
 | `PhoneInbox.kt` | 앱 전용 저장소의 `phone-inbox/inbox.txt`에 MacroDroid와 같은 `@@` 형식으로 기록, 읽을 앱 목록 |
 | `PhonePlugin.kt` | 화면(휴대폰 알림 대화상자)에서 쓰는 명령: 알림 접근 상태, 앱 목록, 고르기, 설정 열기 |
+| `BtSync.kt` 외 `Bt*.kt` | PC와 블루투스 동기화 — [BLUETOOTH_SYNC.md](BLUETOOTH_SYNC.md) |
 
 Rust 쪽 `src-tauri/src/phone_local.rs`가 이 플러그인과 이어 주고, 기록은 데스크톱과 같은 `phone_inbox.rs`·`core/src/phone.rs`가 만듭니다.
 
@@ -15,7 +16,7 @@ Rust 쪽 `src-tauri/src/phone_local.rs`가 이 플러그인과 이어 주고, �
 
 - 알림 내용은 **폰 안에만** 있습니다: 앱 전용 저장소(다른 앱이 못 읽음)의 알림 파일 → 같은 폰의 vault에 `#자동` 기록.
   인터넷으로 보내지 않습니다. 고르지 않은 앱의 알림은 읽지도 저장하지도 않습니다.
-- 처음 켜면 앱 전용 저장소에 vault(`vault/`)를 만들어 엽니다. PC와의 동기화가 이 vault를 채웁니다.
+- 처음 켜면 앱 전용 저장소에 vault(`vault/`)를 만들어 엽니다. PC와의 블루투스 동기화가 이 vault를 채웁니다.
   **앱을 지우면 이 vault도 지워지므로**, 업데이트는 지우지 말고 새 APK를 덮어 설치하세요(아래 서명 키가 같아야 됨).
 - 안드로이드에는 휴지통이 없어 지운 노트는 vault의 `.trash/`로 옮깁니다(Obsidian 모바일과 같음).
 

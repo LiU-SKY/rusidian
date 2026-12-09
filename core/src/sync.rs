@@ -21,9 +21,9 @@ pub const LARGE_BYTES: u64 = 50 * 1024 * 1024;
 pub const APP_SETTINGS_FILE: &str = ".obsidian/rusidian-app.json";
 
 /// Per-device layout files that should not travel.
-const DEVICE_FILES: &[&str] = &["workspace.json", "workspace-mobile.json"];
+pub(crate) const DEVICE_FILES: &[&str] = &["workspace.json", "workspace-mobile.json"];
 /// OS clutter, never synced.
-const JUNK: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini"];
+pub(crate) const JUNK: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini"];
 
 /// Sync settings of one vault. The device part (remote, branch, interval)
 /// lives in the app settings of each computer; the shared part (folders,
