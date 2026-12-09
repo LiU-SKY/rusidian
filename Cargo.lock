@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "rusidian"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "dunce",
  "rusidian-core",
@@ -3699,7 +3699,7 @@ dependencies = [
 
 [[package]]
 name = "rusidian-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "calamine",
  "encoding_rs 0.8.44",
