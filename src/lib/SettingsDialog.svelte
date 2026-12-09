@@ -70,7 +70,6 @@
       <div class="row">
         <div class="what">
           <span class="name">테마</span>
-          <span class="desc">시스템을 고르면 {onPhone ? "휴대폰" : "Windows"} 설정을 따릅니다.</span>
         </div>
         <div class="segmented" role="radiogroup" aria-label="테마" use:slider={{ selector: ".on", color: "var(--bg)", shadow: "0 1px 2px rgb(0 0 0 / 0.15)" }}>
           {#each THEMES as t (t.value)}
@@ -83,7 +82,7 @@
       <div class="row">
         <div class="what">
           <label class="name" for="live-preview">라이브 미리보기</label>
-          <span class="desc">편집할 때 커서가 없는 줄의 마크다운 기호를 숨깁니다. 끄면 소스 모드.</span>
+          <span class="desc">커서 없는 줄의 마크다운 기호를 숨깁니다.</span>
         </div>
         <input id="live-preview" class="switch" type="checkbox" role="switch" bind:checked={settings.livePreview} />
       </div>
@@ -91,7 +90,7 @@
       <div class="row">
         <div class="what">
           <label class="name" for="inline-title">노트 제목·날짜 보기</label>
-          <span class="desc">노트 맨 위에 파일 이름(고치면 이름이 바뀜)과 만든 날·고친 날을 보여줍니다.</span>
+          <span class="desc">노트 위에 제목과 날짜를 보여줍니다.</span>
         </div>
         <input id="inline-title" class="switch" type="checkbox" role="switch" bind:checked={settings.inlineTitle} />
       </div>
@@ -99,7 +98,7 @@
       <div class="row">
         <div class="what">
           <label class="name" for="notifications">알림</label>
-          <span class="desc">앱이 열려 있을 때 <code>⏰ 날짜 시간</code> 알림, 시간이 적힌 할일의 시작, 고정지출 결제일(재무 → 고정지출에서 켬)을 {onPhone ? "휴대폰" : "Windows"} 알림으로 알려줍니다.</span>
+          <span class="desc"><code>⏰</code> 알림, 할일 시작, 고정지출 결제일을 알려줍니다.</span>
         </div>
         <input id="notifications" class="switch" type="checkbox" role="switch" bind:checked={settings.notifications} />
       </div>
@@ -116,13 +115,11 @@
       <div class="row">
         <div class="what">
           <label class="name" for="readable">읽기 좋은 줄 너비</label>
-          <span class="desc">끄면 편집기가 창 너비를 다 씁니다.</span>
         </div>
         <input id="readable" class="switch" type="checkbox" role="switch" bind:checked={settings.readableWidth} />
       </div>
       {/if}
 
-      {#if !onPhone}
       <div class="row">
         <div class="what">
           <span class="name">업데이트</span>
@@ -131,25 +128,32 @@
               확인하는 중…
             {:else if updates.status === "latest"}
               최신 버전입니다 ({updates.version}).
-            {:else if updates.status === "available" && updates.update}
-              새 버전 {updates.update.version}이 있습니다 (지금 {updates.version}).
+            {:else if updates.status === "available" && updates.needsPermission}
+              새 버전 {updates.newVersion}. 앱 설치를 허용하면 업데이트합니다.
+            {:else if updates.status === "available"}
+              새 버전 {updates.newVersion}이 있습니다 (지금 {updates.version}).
             {:else if updates.status === "installing"}
-              {updates.progress === null ? "내려받는 중…" : `내려받는 중… ${Math.round(updates.progress * 100)}%`} 끝나면 다시 시작합니다.
+              {#if onPhone}
+                내려받는 중… 설치되면 앱이 닫히고, 다시 열면 새 버전입니다.
+              {:else}
+                {updates.progress === null ? "내려받는 중…" : `내려받는 중… ${Math.round(updates.progress * 100)}%`} 끝나면 다시 시작합니다.
+              {/if}
             {:else if updates.status === "error"}
               확인하지 못했습니다: {updates.error}
             {:else}
-              지금 {updates.version || "…"}. 앱을 켤 때 GitHub에서 새 버전을 확인합니다.
+              지금 {updates.version || "…"}
             {/if}
           </span>
         </div>
-        {#if updates.status === "available"}
-          <button class="action primary" onclick={() => updates.install()}>설치하고 다시 시작</button>
+        {#if updates.status === "available" && updates.needsPermission}
+          <button class="action primary" onclick={() => updates.allowInstall()}>허용하러 가기</button>
+        {:else if updates.status === "available"}
+          <button class="action primary" onclick={() => updates.install()}>{onPhone ? "지금 업데이트" : "설치하고 다시 시작"}</button>
         {:else}
           <button class="action" onclick={() => updates.check()}
             disabled={updates.status === "checking" || updates.status === "installing"}>업데이트 확인</button>
         {/if}
       </div>
-      {/if}
     </section>
     {/if}
   </div>

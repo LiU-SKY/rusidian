@@ -89,7 +89,7 @@
         <button type="button" class="close" onclick={onclose} aria-label="닫기"><Icon name="close" size={16} /></button>
       </header>
       <div class="body">
-        <p class="note">매달 같은 금액이 적용됩니다. 비워 두면 예산 없음. vault의 <code>.obsidian/rusidian.json</code>에 저장됩니다.</p>
+        <p class="note">비워 두면 예산 없음.</p>
         <label class="row total">
           <span>월 전체 지출</span>
           <span class="field"><input bind:this={first} bind:value={total} inputmode="decimal" placeholder="없음" />원</span>
@@ -173,12 +173,6 @@
     margin: 0 0 10px;
     font-size: 12px;
     color: var(--text-faint);
-  }
-  code {
-    font-family: var(--font-mono);
-    background: var(--code-bg);
-    padding: 0 3px;
-    border-radius: 3px;
   }
   .row {
     display: flex;

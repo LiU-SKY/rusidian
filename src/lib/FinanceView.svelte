@@ -441,7 +441,7 @@
       <input class="date" type="date" bind:value={date} aria-label="날짜" />
       <button class="submit" type="submit" disabled={!amount.trim()}>기록</button>
     </form>
-    <p class="hint">오늘 데일리 노트에 <code>- 💸 12,000 점심 #식비</code> 형식으로 추가됩니다. 노트 어디에 직접 써도 집계됩니다.</p>
+    <p class="hint">오늘 데일리 노트에 <code>- 💸 12,000 점심 #식비</code>로 적힙니다.</p>
 
     {#if message}
       <p class={["message", message.kind]} role={message.kind === "error" ? "alert" : "status"}>
@@ -490,7 +490,7 @@
         <button class="link-btn" onclick={() => (showBudgets = true)}>예산 설정</button>
       </div>
       {#if budgetRows.length === 0}
-        <p class="empty">월 예산을 정하면 분류별로 얼마나 썼고 얼마 남았는지 보여줍니다.</p>
+        <p class="empty">월 예산을 정하면 분류별로 남은 돈을 보여줍니다.</p>
       {:else}
         <ul class="budget-rows">
           {#each budgetRows as b (b.name)}

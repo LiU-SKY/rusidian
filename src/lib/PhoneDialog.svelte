@@ -215,31 +215,28 @@
     <div class="body">
       {#if info?.local}
         <p class="help lead">
-          이 휴대폰에 온 은행·카드·페이 알림을 읽어 가계부에 적습니다. 앱을 열 때와 열려 있는 동안 <b>30초마다</b> 적고,
-          알림 내용은 이 휴대폰 안에만 저장되며 외부 서버로 보내지 않습니다.
+          은행·카드·페이 알림을 가계부에 적습니다. 알림은 이 휴대폰 안에만 저장돼요.
         </p>
       {:else}
       <p class="help lead">
-        휴대폰에 온 은행·카드·페이 알림을 휴대폰이 파일 하나에 적어 두면, 그 파일을 이 컴퓨터로 동기화해 Rusidian이 <b>30초마다</b> 읽고
-        가계부에 적습니다. 알림 내용은 휴대폰과 이 컴퓨터 사이에서만 오가고, 외부 서버에는 저장되지 않습니다.
+        휴대폰에서 동기화되어 오는 알림 파일을 30초마다 읽어 가계부에 적습니다. 알림은 외부 서버에 저장되지 않습니다.
       </p>
       {/if}
       {#if error}<p class="warn" role="alert">{error}</p>{/if}
 
       <section>
-        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b> — {info?.local ? "이 휴대폰의 알림을 이 vault에 적습니다" : "이 컴퓨터에서 이 vault로 알림을 받아 적습니다"}</span></label>
+        <label class="item"><input type="checkbox" bind:checked={enabled} /> <span><b>켜기</b></span></label>
         {#if info?.local}
           <div class="local">
-            <p class="help">이 휴대폰이 고른 앱의 알림을 <b>직접</b> 읽어 앱 안에만 저장합니다. MacroDroid·Syncthing은 필요 없습니다.</p>
             {#if info.local.access}
-              <p class="help ok">✓ 알림 접근이 허용되어 있습니다.</p>
+              <p class="help ok">✓ 알림 접근 허용됨</p>
             {:else}
-              <p class="help bad">알림 접근이 꺼져 있습니다. 아래 버튼을 눌러 <b>Rusidian 가계부 알림 기록</b>을 켜 주세요.</p>
-              <p class="help">"제한된 설정" 때문에 켜지지 않으면: 설정 → 애플리케이션 → Rusidian → 오른쪽 위 ⋮ → <b>제한된 설정 허용</b> 후 다시 시도하세요.</p>
+              <p class="help bad">알림 접근이 꺼져 있어요. 아래 버튼에서 <b>Rusidian 가계부 알림 기록</b>을 켜 주세요.</p>
+              <p class="help">켜지지 않으면: 설정 → 애플리케이션 → Rusidian → ⋮ → <b>제한된 설정 허용</b></p>
             {/if}
             <button onclick={() => phoneLocalOpenAccess().catch((e) => (error = String(e)))}>알림 접근 설정 열기</button>
             <h3>알림을 읽을 앱 <span class="n">{picked.size}개</span></h3>
-            <p class="help">은행·카드·페이 앱만 고르세요. 고르지 않은 앱의 알림은 읽지도 저장하지도 않습니다. 카드 결제가 문자로 오면 문자 앱을 고르세요.</p>
+            <p class="help">은행·카드·페이 앱만 고르세요. 카드 결제가 문자로 오면 문자 앱도요.</p>
             <input class="filter" bind:value={appFilter} placeholder="앱 이름으로 찾기" />
             {#if apps === null}
               <p class="help">앱 목록을 불러오는 중…</p>
@@ -272,7 +269,7 @@
         <label class="field">기록할 노트
           <input class="mono" bind:value={note} placeholder="가계부/YYYY-MM" spellcheck="false" />
         </label>
-        <p class="help"><code>YYYY</code>·<code>MM</code>은 거래한 해와 달로 바뀝니다. 적힌 기록에는 <code>#자동</code> 태그가 붙어, 나중에 확인하고 고칠 수 있습니다.</p>
+        <p class="help"><code>YYYY</code>·<code>MM</code>은 거래한 해와 달로 바뀝니다.</p>
       </section>
 
       <section>
@@ -280,14 +277,12 @@
         <label class="field">내 계좌로 볼 이름 (쉼표로 구분)
           <input bind:value={own} placeholder="카카오페이, 본인 이름" spellcheck="false" />
         </label>
-        <p class="help">보낸·받은 곳이 이 이름이면 내 계좌끼리 옮긴 돈으로 보고 적지 않습니다. 카카오페이 충전 알림도 적지 않습니다.
-          <b>본인 이름</b>을 넣어 두면 내 다른 계좌로 보낸 돈도 빠집니다.</p>
+        <p class="help">이 이름과 주고받은 돈은 내 계좌 사이 이체로 보고 적지 않습니다.</p>
         <label class="item"><input type="checkbox" bind:checked={atm} /> <span>ATM 현금 인출은 <b>연구실 비용</b> — 인건비에서 빼는 기록(<code>💰 -금액 #인건비</code>)으로 적기</span></label>
         <label class="field narrow">사람이 보낸 돈이 이 금액보다 적으면 식비 정산으로 적기 (원, 0이면 끔)
           <input type="number" min="0" step="10000" bind:value={settleBelow} />
         </label>
-        <p class="help">같이 먹고 나눠 낸 돈은 <code>💸 -금액 ○○에게서 돌려받음 #식비/정산</code>으로 적혀 식비에서 빠집니다.
-          분류는 같은 가게의 이전 기록을 따르고, 처음 보는 곳은 <code>#기타</code>로 적습니다.</p>
+        <p class="help">나눠 낸 밥값은 식비에서 빠집니다.</p>
       </section>
 
       {#if !info?.local}

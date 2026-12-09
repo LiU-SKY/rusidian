@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updates itself from the GitHub releases (AppUpdate.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- PC 블루투스 동기화: connect to the paired PC (BtSync), also in the
          background every 15 minutes (BtSyncJob, kept across restarts). -->
@@ -66,6 +68,8 @@
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
             </intent-filter>
         </receiver>
+        <!-- The system installer's answer to an update (AppUpdate.kt). -->
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

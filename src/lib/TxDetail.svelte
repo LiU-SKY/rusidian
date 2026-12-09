@@ -167,7 +167,7 @@
               <button type="button" onclick={() => (adding = false)}>취소</button>
               <button type="submit" class="primary" disabled={busy || !amount.trim()}>추가</button>
             </div>
-            <p class="hint">이 기록 아래에 들여쓴 줄로 적습니다. 분류는 이 기록을 따릅니다.</p>
+            <p class="hint">이 기록 아래 줄로 적습니다.</p>
           </form>
         {:else}
           <button class="add-open" onclick={() => (adding = true)}>
