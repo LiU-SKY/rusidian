@@ -38,7 +38,7 @@
     newCanvas, newFolder, newNote, onVaultChanged, openDailyNote, openVault, openWindow, readNote, recentVaults, refreshTree,
     renamePath, renderTemplate, resolveLink, revealPath, startupVault, trashPath, vaultUrl, getSync, setSync,
     getBookmarks, toggleBookmark, removeBookmark, type BookmarkItem,
-    saveAttachment, attachmentStamp, ATTACHMENT_MAX_BYTES, phoneChanged, phoneProcess,
+    saveAttachment, attachmentStamp, ATTACHMENT_MAX_BYTES, phoneChanged, phoneProcess, scheduleIntake,
     syncNow, syncStamp, type MoveResult, type Property, type PropertyValue, type SyncConfig, type SyncInfo, type VaultEntry,
     type VaultInfo, type Hotkey,
     everythingOpen, everythingSearch, everythingStatus, mediaKind, type EverythingHit,
@@ -439,6 +439,43 @@
     untrack(checkPhone);
     const id = setInterval(checkPhone, PHONE_POLL_MS);
     const onFocus = () => checkPhone();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  });
+
+  // Schedules and to-dos other apps left in the vault's inbox folder: the
+  // phone app writes there what was said to the watch, and sync carries the
+  // folder to the PC, so whichever device has the vault open writes them.
+  const INTAKE_POLL_MS = 30_000;
+  let intakeBusy = false;
+  async function checkIntake() {
+    if (!vault || intakeBusy) return;
+    intakeBusy = true;
+    try {
+      await flushSave(); // the received-schedules note may be open
+      const res = await scheduleIntake();
+      if (res.notes.length) await handleVaultChanged(res.notes);
+      if (res.changed) {
+        const titles = res.results.filter((r) => r.status === "added").map((r) => r.title);
+        const what = titles.length ? `: ${titles.slice(0, 3).join(", ")}${titles.length > 3 ? " …" : ""}` : "";
+        flash(`워치에서 일정·할 일 ${res.changed}건을 받았습니다${what}`);
+      }
+      const bad = res.results.filter((r) => r.status === "invalid").length;
+      if (bad) flash(`받은 일정 ${bad}건을 읽지 못했습니다 (.rusidian/inbox/error 참고).`);
+    } catch {
+      // Tried again in 30 s; the files stay in the inbox.
+    } finally {
+      intakeBusy = false;
+    }
+  }
+  $effect(() => {
+    if (!vault) return;
+    untrack(checkIntake);
+    const id = setInterval(checkIntake, INTAKE_POLL_MS);
+    const onFocus = () => checkIntake();
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(id);

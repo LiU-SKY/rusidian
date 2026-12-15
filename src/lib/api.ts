@@ -867,6 +867,19 @@ export const phoneSet = (setup: PhoneSetup | null) => invoke<void>("phone_set", 
 export const phoneChanged = () => invoke<boolean>("phone_changed");
 /** Write the inbox's new notifications into the vault (save open notes first). */
 export const phoneProcess = (today: string) => invoke<PhoneResult>("phone_process", { today });
+export interface IntakeOutcome {
+  id: string;
+  status: "added" | "updated" | "cancelled" | "duplicate" | "invalid";
+  error?: string;
+  title: string;
+}
+export interface IntakeResult {
+  changed: number;
+  notes: string[];
+  results: IntakeOutcome[];
+}
+/** Write the schedules and to-dos waiting in the vault's `.rusidian/inbox/` (the watch's, ...). */
+export const scheduleIntake = () => invoke<IntakeResult>("schedule_intake");
 /** Read the whole file again next time (records already written are still recognized). */
 export const phoneReset = () => invoke<void>("phone_reset");
 /** Android: installed apps to pick from. */

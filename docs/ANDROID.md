@@ -9,6 +9,7 @@
 | `PhoneInbox.kt` | 앱 전용 저장소의 `phone-inbox/inbox.txt`에 `@@` 형식으로 기록(PC와 짝지었으면 동기화 때 PC로 보냄), 읽을 앱 목록 |
 | `PhonePlugin.kt` | 화면(휴대폰 알림 대화상자)에서 쓰는 명령: 알림 접근 상태, 앱 목록, 고르기, 설정 열기 |
 | `BtSync.kt` 외 `Bt*.kt` | PC와 블루투스 동기화 — [BLUETOOTH_SYNC.md](BLUETOOTH_SYNC.md) |
+| `WatchScheduleService.kt` | 갤럭시 워치 메모 앱이 보낸 일정을 vault의 `.rusidian/inbox/`에 저장 — [WATCH.md](WATCH.md) |
 
 Rust 쪽 `src-tauri/src/phone_local.rs`가 이 플러그인과 이어 주고, 기록은 데스크톱과 같은 `phone_inbox.rs`·`core/src/phone.rs`가 만듭니다.
 

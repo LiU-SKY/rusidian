@@ -71,6 +71,17 @@
         <!-- The system installer's answer to an update (AppUpdate.kt). -->
         <receiver android:name=".UpdateReceiver" android:exported="false" />
 
+        <!-- 갤럭시 워치: schedules and to-dos said to the Rusidian watch app
+             arrive over the Wear OS Data Layer (WatchScheduleService). -->
+        <service
+            android:name=".WatchScheduleService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/rusidian/schedule/" />
+            </intent-filter>
+        </service>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"
