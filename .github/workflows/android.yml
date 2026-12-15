@@ -1,4 +1,5 @@
-# Builds the Android app (APK, arm64) and keeps it as a workflow artifact.
+# Builds the Android app (APK, arm64) and the Galaxy Watch app, and keeps
+# them as workflow artifacts.
 # For a version tag (v0.5.0, ...) it also adds the APK to that tag's GitHub
 # release, which release.yml creates with the Windows installers.
 #
@@ -93,6 +94,21 @@ jobs:
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
+      # The Galaxy Watch app (gen/android/wear, docs/WATCH.md): same package
+      # name and signing key as the phone app, which the Wear OS Data Layer
+      # needs to connect them.
+      - name: Watch app
+        run: |
+          cd src-tauri/gen/android
+          chmod +x gradlew
+          ./gradlew --no-configuration-cache :wear:testDebugUnitTest :wear:assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rusidian-wear
+          path: src-tauri/gen/android/wear/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
       # release.yml makes the release; wait for it (up to 60 min), then attach.
       - name: Attach the APK to the release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -103,8 +119,10 @@ jobs:
           apk=$(ls src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk | head -1)
           out="Rusidian_${TAG#v}_android-arm64.apk"
           cp "$apk" "$out"
+          watch="Rusidian_${TAG#v}_galaxy-watch.apk"
+          cp src-tauri/gen/android/wear/build/outputs/apk/release/*.apk "$watch"
           for i in $(seq 1 120); do
             gh release view "$TAG" >/dev/null 2>&1 && break
             sleep 30
           done
-          gh release upload "$TAG" "$out" --clobber
+          gh release upload "$TAG" "$out" "$watch" --clobber
