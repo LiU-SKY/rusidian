@@ -1,5 +1,6 @@
-package com.rusidian.wear
+package com.rusidian.memo
 
+import androidx.annotation.RequiresApi
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -9,6 +10,7 @@ import java.time.temporal.TemporalAdjusters
 enum class Kind { EVENT, TASK }
 
 /** One schedule or to-do found in a spoken memo. */
+@RequiresApi(26)
 data class Extracted(
     val kind: Kind,
     val title: String,
@@ -34,6 +36,7 @@ data class Extracted(
  * "잊지 말고") make a to-do, appointments (약속, 회의, 예약, 병원 …) or a
  * time make an event; a clause with neither is small talk and is skipped.
  */
+@RequiresApi(26)
 object Extractor {
     // ---- numbers said as words -------------------------------------------------
 

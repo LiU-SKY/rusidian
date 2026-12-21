@@ -55,6 +55,8 @@ android {
             isMinifyEnabled = false
         }
     }
+    // Shared with the phone app: extraction, transcription, the watch↔phone link.
+    sourceSets["main"].java.srcDir("../shared/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -70,5 +72,7 @@ kotlin {
 dependencies {
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    // Opens Rusidian on the phone when a memo starts streaming there (PhoneStream).
+    implementation("androidx.wear:wear-remote-interactions:1.1.0")
     testImplementation("junit:junit:4.13.2")
 }

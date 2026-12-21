@@ -57,16 +57,18 @@ class WatchScheduleService : WearableListenerService() {
         }
     }
 
-    /** Written under a hidden name and renamed, so the app never reads half a file. */
-    private fun save(id: String, json: String) {
-        val dir = inbox(this)
-        if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create $dir")
-        val tmp = File(dir, ".watch-$id.json.tmp")
-        tmp.writeText(json, Charsets.UTF_8)
-        val target = File(dir, "watch-$id.json")
-        if (!tmp.renameTo(target)) {
-            tmp.delete()
-            throw java.io.IOException("cannot write $target")
-        }
+    private fun save(id: String, json: String) = saveToInbox(this, id, json)
+}
+
+/** Written under a hidden name and renamed, so the app never reads half a file. */
+internal fun saveToInbox(context: android.content.Context, id: String, json: String) {
+    val dir = WatchScheduleService.inbox(context)
+    if (!dir.isDirectory && !dir.mkdirs()) throw java.io.IOException("cannot create $dir")
+    val tmp = File(dir, ".watch-$id.json.tmp")
+    tmp.writeText(json, Charsets.UTF_8)
+    val target = File(dir, "watch-$id.json")
+    if (!tmp.renameTo(target)) {
+        tmp.delete()
+        throw java.io.IOException("cannot write $target")
     }
 }

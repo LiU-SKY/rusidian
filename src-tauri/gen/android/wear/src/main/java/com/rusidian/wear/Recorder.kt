@@ -15,9 +15,14 @@ import kotlin.math.sqrt
  * format the speech recognizer reads back ([Transcriber]). Reports the
  * loudness about ten times a second for the screen.
  */
-class Recorder(private val file: File, private val onLevel: (Float) -> Unit) {
+class Recorder(
+    private val file: File,
+    private val onLevel: (Float) -> Unit,
+    /** Every chunk written to the file, on the recorder's thread (the phone stream). */
+    private val onChunk: ((ByteArray, Int) -> Unit)? = null,
+) {
     companion object {
-        const val RATE = 16_000
+        const val RATE = com.rusidian.memo.MemoLink.RATE
         /** A forgotten recording stops here (about 230 MB of audio, and the battery). */
         const val MAX_MS = 2 * 60 * 60_000L
     }
@@ -59,6 +64,7 @@ class Recorder(private val file: File, private val onLevel: (Float) -> Unit) {
                         sum += s.toDouble() * s
                     }
                     out.write(bytes, 0, n * 2)
+                    onChunk?.invoke(bytes, n * 2)
                     val level = (sqrt(sum / n) / 6000.0).coerceIn(0.0, 1.0).toFloat()
                     main.post { onLevel(level) }
                 }

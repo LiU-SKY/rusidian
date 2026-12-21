@@ -1,4 +1,4 @@
-package com.rusidian.wear
+package com.rusidian.memo
 
 import android.content.Context
 import android.content.Intent
@@ -66,7 +66,7 @@ class Transcriber(private val context: Context) {
          * of the quietest 50 ms between [MIN_PIECE_SECONDS] and [PIECE_SECONDS].
          * Always an even byte offset after [start].
          */
-        fun cut(pcm: RandomAccessFile, start: Long, total: Long, rate: Int = Recorder.RATE): Long {
+        fun cut(pcm: RandomAccessFile, start: Long, total: Long, rate: Int = MemoLink.RATE): Long {
             val bytesPerSecond = rate * 2L
             val max = (bytesPerSecond * PIECE_SECONDS).toLong() and 1L.inv()
             if (total - start <= max) return total
@@ -99,22 +99,46 @@ class Transcriber(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     /**
-     * Read [pcm] (16 kHz mono 16-bit, see [Recorder]). [onPartial] gets the
+     * Read [pcm] (16 kHz mono 16-bit, see [MemoLink]). [onPartial] gets the
      * text so far; [done] gets the whole text, or null and why not.
      * Call on the main thread.
      */
     @RequiresApi(33)
     fun transcribe(pcm: File, seconds: Double, onPartial: (String) -> Unit, done: (String?, String?) -> Unit) {
-        val candidates = buildList<Pair<Boolean, () -> SpeechRecognizer>> {
-            if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) add(true to { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) })
-            if (SpeechRecognizer.isRecognitionAvailable(context)) add(false to { SpeechRecognizer.createSpeechRecognizer(context) })
-        }
+        val candidates = recognizers()
         if (candidates.isEmpty()) {
             done(null, "이 워치에는 음성 인식이 없어요")
             return
         }
         Log.i(TAG, "transcribe ${"%.1f".format(seconds)} s")
-        Memo(candidates, pcm, onPartial, done).begin(0)
+        Memo(candidates, pcm, { true }, onPartial, done).begin(0)
+    }
+
+    /**
+     * Like [transcribe], for a file that is still being written (a memo
+     * streaming in from the watch): reads each piece as soon as there is
+     * enough after it, and finishes once [ended] says no more is coming.
+     */
+    @RequiresApi(33)
+    fun transcribeLive(pcm: File, ended: () -> Boolean, onPartial: (String) -> Unit, done: (String?, String?) -> Unit): Running? {
+        val candidates = recognizers()
+        if (candidates.isEmpty()) {
+            done(null, "이 기기에는 음성 인식이 없어요")
+            return null
+        }
+        Log.i(TAG, "transcribe live")
+        return Memo(candidates, pcm, ended, onPartial, done).also { it.begin(0) }
+    }
+
+    /** A transcription under way; [cancel] stops it without calling back. */
+    interface Running {
+        fun cancel()
+    }
+
+    @RequiresApi(33)
+    private fun recognizers() = buildList<Pair<Boolean, () -> SpeechRecognizer>> {
+        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) add(true to { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) })
+        if (SpeechRecognizer.isRecognitionAvailable(context)) add(false to { SpeechRecognizer.createSpeechRecognizer(context) })
     }
 
     /** One memo read piece by piece, with the first recognizer that works. */
@@ -122,11 +146,18 @@ class Transcriber(private val context: Context) {
     private inner class Memo(
         val candidates: List<Pair<Boolean, () -> SpeechRecognizer>>,
         val pcm: File,
+        /** No more audio is coming (always, for a finished recording). */
+        val ended: () -> Boolean,
         val onPartial: (String) -> Unit,
         val done: (String?, String?) -> Unit,
-    ) {
-        private val piece = File(pcm.parentFile, "piece.pcm")
-        private val total = pcm.length()
+    ) : Running {
+        @Volatile private var cancelled = false
+
+        override fun cancel() {
+            cancelled = true
+        }
+
+        private val piece = File(pcm.parentFile, pcm.nameWithoutExtension + ".piece")
         private var candidate = 0
         private val texts = mutableListOf<String>()
         private var lastError: String? = null
@@ -143,6 +174,15 @@ class Transcriber(private val context: Context) {
         }
 
         private fun next(from: Long) {
+            if (cancelled) return
+            // Read `ended` before the length: what was written before it said so is all there is.
+            val over = ended()
+            val total = pcm.length()
+            if (!over && total - from < MemoLink.BYTES_PER_SECOND * (PIECE_SECONDS + 1)) {
+                // Still streaming in, and not a whole piece yet.
+                main.postDelayed({ next(from) }, 1000)
+                return
+            }
             if (from >= total) return finish()
             val to = try {
                 RandomAccessFile(pcm, "r").use { raf ->
@@ -159,7 +199,7 @@ class Transcriber(private val context: Context) {
                 return finish()
             }
             pieces++
-            recognize(piece, (to - from) / (Recorder.RATE * 2.0)) { text, error ->
+            recognize(piece, (to - from) / MemoLink.BYTES_PER_SECOND.toDouble()) { text, error ->
                 if (text != null) {
                     texts += text
                     onPartial(texts.joinToString(" "))
@@ -179,6 +219,7 @@ class Transcriber(private val context: Context) {
 
         private fun finish() {
             runCatching { piece.delete() }
+            if (cancelled) return
             val text = texts.joinToString(" ").trim()
             Log.i(TAG, "finished: $pieces pieces, ${texts.size} with text, $failed failed")
             if (text.isNotEmpty()) done(text, null)
@@ -204,7 +245,7 @@ class Transcriber(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd)
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Recorder.RATE)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, MemoLink.RATE)
                 // Google's recognizer reads a file only in a segmented session (without it: ERROR_NO_MATCH).
                 putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
             }

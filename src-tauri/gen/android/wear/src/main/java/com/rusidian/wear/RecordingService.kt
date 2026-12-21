@@ -52,13 +52,21 @@ class RecordingService : Service() {
 
         fun file(context: Context) = File(context.cacheDir, "memo.pcm")
 
+        /** The recording's audio on its way to the phone, if one was in reach. */
+        var stream: PhoneStream? = null
+            private set
+
         /** Starts recording now (throws with a message if the microphone won't open). */
-        fun start(context: Context) {
+        fun start(context: Context, memoId: String) {
             if (recorder != null) return
             unread = null
-            val r = Recorder(file(context)) { level -> onLevel?.invoke(level) }
+            // A recording that ended in an error never handed its stream over.
+            stream?.cancel(file(context))
+            val s = PhoneStream(context.applicationContext, memoId)
+            val r = Recorder(file(context), { level -> onLevel?.invoke(level) }, s::write)
             r.start()
             recorder = r
+            stream = s.also { it.start() }
             context.startForegroundService(Intent(context, RecordingService::class.java))
         }
 
@@ -70,6 +78,9 @@ class RecordingService : Service() {
             context.stopService(Intent(context, RecordingService::class.java))
             return r.seconds()
         }
+
+        /** Hands over the finished recording's stream, once. */
+        fun takeStream(): PhoneStream? = stream.also { stream = null }
 
         /**
          * Keeps the service in the foreground while the memo is transcribed, so

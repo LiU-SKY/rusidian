@@ -1,5 +1,6 @@
 package com.rusidian.wear
 
+import com.rusidian.memo.*
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -221,7 +222,7 @@ class MainActivity : Activity() {
     /** Recording runs in [RecordingService] until it is ended, screen on or off. */
     private fun startRecording() {
         try {
-            RecordingService.start(this)
+            RecordingService.start(this, ScheduleJson.memoId(LocalDateTime.now()))
         } catch (e: Exception) {
             showError(e.message ?: "녹음을 시작하지 못했어요")
             return
@@ -253,11 +254,48 @@ class MainActivity : Activity() {
     }
 
     private fun finishedRecording(seconds: Double) {
+        val stream = RecordingService.takeStream()
         if (seconds < 0.8) {
+            stream?.cancel(pcm)
             showError("녹음이 너무 짧아요")
             return
         }
+        // A long memo (a meeting, feedback, a call) is the phone's to transcribe and note:
+        // it already has most of the audio, and the watch's screen need not stay on.
+        if (stream != null && !stream.broken && seconds >= MemoLink.PHONE_SECONDS) {
+            handToPhone(stream, seconds)
+            return
+        }
+        stream?.cancel(pcm)
         transcribe(seconds)
+    }
+
+    private fun handToPhone(stream: PhoneStream, seconds: Double) {
+        stage = Stage.SENDING
+        showMessage("폰으로 넘기는 중…", progress = true)
+        stream.finish(pcm, phoneKeeps = true) { whole ->
+            main.post {
+                if (stage != Stage.SENDING) return@post
+                if (whole) showPhoneHasIt(seconds)
+                else transcribe(seconds) // the phone could not take it: do it here
+            }
+        }
+    }
+
+    private fun showPhoneHasIt(seconds: Double) {
+        stage = Stage.SENT
+        buzz()
+        val minutes = (seconds / 60).toInt()
+        screen {
+            addView(label("✓", 34f, GREEN, bold = true))
+            addView(label("폰이 받았어요", 16f, bold = true))
+            addView(label(
+                "${if (minutes > 0) "${minutes}분 " else ""}녹음을 폰에서 글로 바꾸고 노트·할 일·일정으로 정리해요",
+                12f, GRAY,
+            ).apply { setPadding(0, dp(6f), 0, 0) })
+            addView(button("새 메모", CARD) { begin() })
+        }
+        main.postDelayed(autoClose, 12_000)
     }
 
     private fun transcribe(seconds: Double) {

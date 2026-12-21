@@ -1,5 +1,6 @@
-package com.rusidian.wear
+package com.rusidian.memo
 
+import androidx.annotation.RequiresApi
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -10,6 +11,7 @@ import kotlin.random.Random
  * memo. Plain string building: no JSON library is needed for this, and it
  * keeps the class testable on the JVM.
  */
+@RequiresApi(26)
 object ScheduleJson {
     private val STAMP = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
     private val HM = DateTimeFormatter.ofPattern("HH:mm")

@@ -54,6 +54,20 @@
 - 폰의 Rusidian은 앱을 열 때와 열려 있는 동안 30초마다 받은 일정을 노트에 적습니다(“워치에서 일정·할 일 N건을 받았습니다”).
   PC와 블루투스로 동기화하면 `일정/받은 일정.md`가 PC로도 갑니다(동기화 폴더에 `일정`이 들어 있어야 함).
 
+### 긴 녹음(회의·피드백·통화)은 폰이 정리
+
+- 녹음하는 동안 워치가 소리를 폰으로 계속 보냅니다(Data Layer 채널). 폰의 Rusidian이 뒤에서 열려
+  "워치 녹음을 받는 중" 알림을 띄우고, **1분이 넘으면 받는 대로 글로 바꾸기 시작**합니다.
+- 1분 넘게 녹음하고 끝내면 워치에는 “폰이 받았어요”만 뜨고 할 일이 끝납니다(화면을 켜 둘 필요 없음).
+  1분보다 짧으면 지금처럼 워치에서 바로 바꾸고, 폰은 받은 것을 버립니다.
+- 중간에 연결이 끊겼으면 워치가 끝날 때 녹음 파일을 통째로 다시 보내고, 폰은 이어서 바꿉니다.
+  폰에 닿지 못하면 워치가 직접 바꿉니다.
+- 폰은 다 바꾸면 vault에 **`녹음/2026-12-21 15.03 워치 녹음.md`** 노트를 만듭니다: 길이, 찾은 **앞으로의 일정**과
+  **해야 할 일**, 그리고 **전문**. 찾은 일정·할 일은 `일정/받은 일정.md`에도 들어갑니다(확인 없이 넣으므로 애매한 것은 `#확인필요`).
+- 다 되면 알림이 뜨고, **Claude로 요약**을 누르면 전문과 "요약·결정·할 일·일정 정리, 캘린더 등록" 요청이 채워진 채
+  Claude 앱이 열립니다(보내기는 직접, Claude 구독으로 처리 — API 크레딧을 쓰지 않음).
+- 폰에서 글로 바꾸려면 Android 13 이상이어야 합니다. 처음 한 번 알림 권한을 묻습니다.
+
 ## 무엇을 알아듣나
 
 규칙으로 찾습니다(모델·서버 없음, `Extractor.kt`). 확실하지 않으면 `#확인필요`가 붙습니다.
@@ -76,8 +90,9 @@
   녹음을 7.5초 이하 조각으로 나눠(조용한 순간에서 자름) 차례로 읽고 이어 붙입니다.
   **기기 안 인식기**(인터넷 없이)를 먼저 쓰고, 한국어 모델이 없으면 내려받기를 요청한 뒤 **기본 인식기**(보통 Google, 인터넷을 쓸 수 있음)로 넘어갑니다.
 - 그래도 안 되면 “직접 말하기”로 시스템 음성 입력 화면을 씁니다(Wear OS 3 워치는 처음부터 이 방법).
-- 녹음 파일은 워치의 앱 캐시에 마지막 하나만 남고 다음 녹음이 덮어씁니다. **녹음과 말한 원문은 폰·vault로 보내지 않습니다**:
-  보내는 것은 찾은 일정(제목·날짜·시각·장소·키워드)뿐입니다(SCHEDULE_API.md 원칙).
+- 녹음 파일은 워치의 앱 캐시에 마지막 하나만 남고 다음 녹음이 덮어씁니다. 짧은 메모는 **녹음과 원문을 vault에 남기지 않고**
+  찾은 일정(제목·날짜·시각·장소·키워드)만 보냅니다(SCHEDULE_API.md 원칙). 긴 녹음은 소리가 폰으로 가고(폰 앱의 내부 저장소,
+  다 바꾸면 지움) 전문이 vault 노트로 남습니다.
 - 워치 → 폰은 Wear OS Data Layer(블루투스/Wi‑Fi, Google Play 서비스)로, 같은 패키지 이름·같은 서명 키의 앱끼리만 주고받습니다.
 
 ## 구조
@@ -88,10 +103,14 @@
 | `wear/…/MainActivity.kt` | 화면 하나: 녹음 → 변환 → 확인 → 보냄 |
 | `wear/…/Recorder.kt` | 16 kHz 모노 PCM 녹음, 소리 크기 |
 | `wear/…/RecordingService.kt` | 녹음을 붙잡는 포그라운드 서비스(마이크): 화면이 꺼져도 계속, "녹음 중" 알림 |
-| `wear/…/Transcriber.kt` | 파일 → 글(SpeechRecognizer, `EXTRA_AUDIO_SOURCE`, 긴 메모는 segmented session) |
-| `wear/…/Extractor.kt` | 글 → 일정·할 일·키워드 (JVM 테스트: `wear/src/test`) |
-| `wear/…/ScheduleJson.kt`, `Phone.kt` | [일정 등록 API](SCHEDULE_API.md) JSON, Data Layer로 보내기 |
+| `shared/java/com/rusidian/memo/` | 워치·폰 앱이 함께 쓰는 코드(두 모듈 모두 소스 폴더로 포함, JVM 테스트는 `wear/src/test`) |
+| `shared/…/Transcriber.kt` | 파일 → 글(SpeechRecognizer, `EXTRA_AUDIO_SOURCE`, 7.5초 조각, 아직 받는 중인 파일도 따라 읽기) |
+| `shared/…/Extractor.kt` | 글 → 일정·할 일·키워드 |
+| `shared/…/ScheduleJson.kt`, `wear/…/Phone.kt` | [일정 등록 API](SCHEDULE_API.md) JSON, Data Layer로 보내기 |
+| `shared/…/MemoLink.kt`, `MemoNote.kt` | 긴 녹음: 워치↔폰 경로·끝 메시지, vault 노트 모양 |
+| `wear/…/PhoneStream.kt` | 녹음 중 소리를 폰으로 보내기(끊기면 끝에 파일째 다시) |
 | `app/…/WatchScheduleService.kt` | 폰: 받은 JSON을 vault의 `.rusidian/inbox/`에 저장, 워치에 도착 알림 |
+| `app/…/WatchMemos.kt` | 폰: 긴 녹음 받기 → 글로 바꾸기(포그라운드 서비스) → 노트·inbox·알림(Claude로 요약) |
 | `src-tauri/src/schedule_intake.rs`, `core/src/intake.rs` | PC·폰: `.rusidian/inbox/`를 읽어 `일정/받은 일정.md`에 적고 `done/`(실패는 `error/`)으로 옮김 |
 
 빌드: GitHub Actions **Android**가 폰 APK 다음에 `./gradlew :wear:testDebugUnitTest :wear:assembleRelease`로 만듭니다.
