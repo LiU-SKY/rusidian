@@ -21,6 +21,7 @@ pub mod history;
 pub mod hotkeys;
 pub mod ics;
 pub mod index;
+pub mod intake;
 pub mod links;
 pub mod mentions;
 pub mod merge;

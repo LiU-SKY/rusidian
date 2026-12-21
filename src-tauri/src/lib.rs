@@ -29,6 +29,7 @@ mod bt_sync;
 mod file_history;
 mod phone_inbox;
 mod phone_local;
+mod schedule_intake;
 mod subscriptions;
 use rusidian_core::calendars::{self, CalendarSource};
 use rusidian_core::recent as vaults;
@@ -1814,6 +1815,7 @@ pub fn run() {
             phone_inbox::phone_changed,
             phone_inbox::phone_process,
             phone_inbox::phone_reset,
+            schedule_intake::schedule_intake,
             phone_local::phone_local_apps,
             phone_local::phone_local_set_apps,
             phone_local::phone_local_open_access,
