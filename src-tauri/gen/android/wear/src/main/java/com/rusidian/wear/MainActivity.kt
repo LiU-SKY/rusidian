@@ -20,6 +20,7 @@ import android.speech.RecognizerIntent
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
@@ -139,13 +140,18 @@ class MainActivity : Activity() {
      * Debug builds only, for testing on an emulator that has no Korean
      * microphone: `adb shell am start -n com.rusidian.app/com.rusidian.wear.MainActivity
      * --es debug_text "내일 오후 3시 치과"` skips the recognizer, and `--ez debug_record true`
-     * records even where no recognizer can read the file. Release builds ignore both.
+     * records even where no recognizer can read the file, and `--ez debug_transcribe true`
+     * reads the last recording (cache/memo.pcm) again. Release builds ignore them.
      */
     private fun debugHook(intent: Intent?): Boolean {
         if (intent == null || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return false
         intent.getStringExtra("debug_text")?.let {
             if (RecordingService.isRecording) RecordingService.stop(this)
             onText(it)
+            return true
+        }
+        if (intent.getBooleanExtra("debug_transcribe", false) && pcm.exists()) {
+            transcribe(pcm.length() / (Recorder.RATE * 2.0))
             return true
         }
         if (intent.getBooleanExtra("debug_record", false)) {
@@ -261,7 +267,13 @@ class MainActivity : Activity() {
         }
         stage = Stage.TRANSCRIBING
         showTranscribing()
+        RecordingService.hold(this)
+        // With the screen off the watch dozes and the recognizer stops mid-memo
+        // (even a foreground service's wake lock is disabled), so keep it on.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Transcriber(this).transcribe(pcm, seconds, onPartial = { liveText?.text = "“$it”" }) { text, error ->
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            RecordingService.release(this)
             if (stage != Stage.TRANSCRIBING) return@transcribe
             if (text.isNullOrBlank()) showError(error ?: "말을 알아듣지 못했어요", voice = true) else onText(text)
         }

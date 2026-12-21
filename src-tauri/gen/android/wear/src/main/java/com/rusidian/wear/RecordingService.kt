@@ -20,6 +20,11 @@ import java.io.File
  * "끝내기" opens [MainActivity] to stop and transcribe. The recording lives
  * here, not in the activity, so it lasts until the user ends it (or
  * [Recorder.MAX_MS]).
+ *
+ * It also holds on while the memo is being turned into text ([hold]): the
+ * speech recognizer counts as using the microphone, and the system refuses it
+ * to an app in the background (ERROR_INSUFFICIENT_PERMISSIONS after a few
+ * pieces once the screen goes off) unless such a service is running.
  */
 class RecordingService : Service() {
     companion object {
@@ -38,6 +43,9 @@ class RecordingService : Service() {
 
         /** The screen's loudness dot, while it is up. */
         var onLevel: ((Float) -> Unit)? = null
+
+        /** Held open while a recording is transcribed (see [hold]). */
+        private var holding = false
 
         val isRecording: Boolean get() = recorder != null
         val elapsedMs: Long get() = recorder?.elapsedMs ?: 0
@@ -61,6 +69,27 @@ class RecordingService : Service() {
             r.stop()
             context.stopService(Intent(context, RecordingService::class.java))
             return r.seconds()
+        }
+
+        /**
+         * Keeps the service in the foreground while the memo is transcribed, so
+         * the recognizer may go on with the screen off. Call while the app is in
+         * front (a microphone service can't start from the background); false if
+         * the system would not start it.
+         */
+        fun hold(context: Context): Boolean {
+            if (recorder != null) return true
+            holding = true
+            return runCatching { context.startForegroundService(Intent(context, RecordingService::class.java)) }
+                .onFailure { holding = false }
+                .isSuccess
+        }
+
+        /** Transcription is over: let the service go. */
+        fun release(context: Context) {
+            if (!holding) return
+            holding = false
+            if (recorder == null) context.stopService(Intent(context, RecordingService::class.java))
         }
 
         /** Hands over a recording that ended at the time limit, once. */
@@ -89,7 +118,7 @@ class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (recorder == null) {
+        if (recorder == null && !holding) {
             // Restarted by the system after the process died: nothing is recording any more.
             stopSelf()
             return START_NOT_STICKY
@@ -135,6 +164,16 @@ class RecordingService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "녹음 중", NotificationManager.IMPORTANCE_LOW))
         nm.cancel(DONE)
+        if (recorder == null) {
+            return Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle("글로 바꾸는 중")
+                .setContentText("다 되면 찾은 일정을 보여 드려요")
+                .setOngoing(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setContentIntent(open())
+                .build()
+        }
         val open = open()
         val stop = PendingIntent.getActivity(
             this, 1, Intent(this, MainActivity::class.java).setAction(ACTION_STOP),
